@@ -756,7 +756,7 @@ export function GroupApp() {
             <p className="rounded-full bg-amber px-5 py-3 text-amber-ink">松手，拉进群</p>
           </div>
         )}
-        <header className="relative flex h-14 items-center gap-2 border-b border-white/10 bg-ink/25 px-3 backdrop-blur-md md:h-16 md:px-4">
+        <header className="relative z-30 flex h-14 items-center gap-2 border-b border-white/10 bg-ink/25 px-3 backdrop-blur-md md:h-16 md:px-4">
           <button
             type="button"
             aria-label="打开侧边栏"
@@ -766,13 +766,9 @@ export function GroupApp() {
             <Menu className="size-5" aria-hidden />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 font-display text-[11px] leading-none tracking-[0.2em] text-amber">
-              Rota
-              <span className="tracking-normal text-muted">· {members.length} 个 App</span>
-            </p>
             {editing ? (
               <input
-                className="mt-0.5 h-7 w-full bg-transparent font-display text-base text-paper outline-none md:text-lg"
+                className="h-7 w-full bg-transparent font-display text-base text-paper outline-none md:text-lg"
                 value={title}
                 maxLength={16}
                 aria-label="群名"
@@ -862,7 +858,7 @@ export function GroupApp() {
               />
               <div
                 role="menu"
-                className="glass-strong absolute top-[calc(100%+6px)] right-3 z-40 w-44 overflow-hidden rounded-2xl border border-white/10 p-1 text-sm text-paper shadow-2xl md:hidden"
+                className="absolute top-[calc(100%+6px)] right-3 z-50 w-44 overflow-hidden rounded-2xl border border-white/15 bg-raised p-1 text-sm text-paper shadow-2xl md:hidden"
               >
                 <button
                   type="button"

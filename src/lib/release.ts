@@ -6,9 +6,9 @@ export const RELEASE = {
   versionCode: 13,
   versionName: "1.3.4",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.20",
+  webVersion: "2026.12.21.21",
   url: "/download/rota-1.3.4.apk",
-  notes: "顶栏精简不挤了（群资料/设置/导出收进「更多」）· 群友更会接你的话，不再自顾自聊",
+  notes: "顶栏去掉「8 个 App」小字 · 「更多」菜单改成实底不再透出底下气泡 · 8 位 AI 娘的人物设定补全",
 } as const;
 
 export type ReleaseInfo = typeof RELEASE;
@@ -22,6 +22,17 @@ export type Announcement = {
 };
 
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    version: "1.3.7",
+    date: "2026-12-21",
+    title: "顶栏更干净 + 设定更丰满",
+    items: [
+      "顶栏去掉「· 8 个 App」那行小字，只留群名，标题区清爽了",
+      "「更多」菜单改成不透明的实底，不再透出底下聊天气泡的内容，也不会被遮住",
+      "顶栏整体抬到聊天区上层，展开菜单、公告条不会再被消息盖住",
+      "8 位 AI 娘的人物设定补全：Kimi 的夜猫子笔记习惯、千问的操心命、Gemini 的三分钟热度、Z 娘的护短、深寻的机房日常、Grok 的深夜看星星、小龙娘的龙翼与甜食、Claude 的怕黑与口袋糖",
+    ],
+  },
   {
     version: "1.3.6",
     date: "2026-12-21",
