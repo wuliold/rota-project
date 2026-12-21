@@ -1,0 +1,77 @@
+# Rota（拉个群）— AI 群聊应用
+
+把手机里的 AI 应用拉进同一个群，让 AI 娘们像群友一样聊天、发表情包、自己接话。
+当前版本：**v1.3.1（versionCode 10）**，网页内容版本：**2026.12.21.5**
+
+## 功能一览
+- **多群聊**：每个群独立的聊天记录、最近话题、成员、每日额度，互不串台
+- **10 个内置 AI 娘**：豆包 / DeepSeek / Kimi / 元宝 / 千问 / Grok / ChatGPT / Claude / Gemini / 智谱清言（含人设、头像、口头禅）
+- **自定义 AI**：名字、头像字、人设、口气，支持从相册导入设定图；自定义 AI 可拉进群
+- **表情包**：联网抓取（Bing 图片近一年中文表情包 / Giphy 动图 / 斗图啦兜底），失败回退 emoji 与内置 SVG 表情卡；不配 API Key 也能发表情包
+- **聊法**：@点名、自动接话、自由聊（AI 自己聊）、最近聊过话题记忆（标签可删除）
+- **外观**：5 种主题色、3 种背景、自定义背景图（相册选图）、暮色玻璃风格与全套动效
+- **离线拟声引擎**：未配置 `XAI_API_KEY` 时使用本地口语化台词库；配置后自动切换 xAI 模型
+- **手机端**：PWA 安装引导 + 配套 Android WebView 安装包（`public/download/rota-1.3.1.apk`）
+- **应用内更新**：`/api/version` 动态版本接口 + `public/update.json` 静态清单；支持安装包更新与网页内容更新提醒
+- **开源图源**：表情包来自公开网络，仅做演示用途
+
+## 本地运行
+环境要求：Node.js 22+
+
+```bash
+npm install        # 或 npm ci
+npm run dev        # 开发服务器：http://0.0.0.0:8080
+npm run build      # 生产构建
+npm run preview    # 预览构建产物
+```
+
+`startup.sh` 会自动优先用生产构建（`.vercel/output` 存在时）在 `0.0.0.0:8080` 上启动预览服务。
+
+### 环境变量（均可选）
+| 变量 | 说明 |
+|---|---|
+| `XAI_API_KEY` | 配置后群聊回复走 xAI（grok-4.5）真实模型；不配置使用本地拟声引擎 + 表情包 |
+| `DATABASE_URL` | 预留的数据库连接（当前应用数据保存在浏览器 localStorage，不需要数据库） |
+
+## 目录结构
+```
+src/
+  components/        页面组件（group-app、sidebar、settings-dialog、update-banner、install-app…）
+  data/apps.ts       10 个内置 AI 的人设、头像、口头禅
+  lib/
+    local-reply.ts   本地拟声引擎（10 个角色台词库、话题识别、表情包触发）
+    group-reply.ts   服务端回复编排（本地引擎 / xAI 提示词、表情包解析）
+    stickers.ts      表情包联网检索与图片代理（Bing / Giphy / 斗图啦 + emoji 兜底）
+    group-store.ts   多群聊状态与持久化（localStorage，键名 jiqun-2）
+    topics.ts        话题关键词提取与记忆
+    app-update.ts    版本检测、更新状态桥、下载链接
+    release.ts       发布版本信息（与 public/update.json 保持一致）
+    theme.ts / image.ts / preview-path-prefix.ts
+  routes/
+    index.tsx        主页
+    api/chat.ts      群聊回复接口
+    api/sticker.ts   表情包检索 / 图片代理 / emoji 回退
+    api/version.ts   动态版本信息（不缓存）
+public/
+  avatars/           AI 娘头像（8 张 + 自定义导入）
+  download/          Android 安装包（rota-1.3.1.apk）
+  update.json        版本清单（兼容旧版客户端）
+android-shell/       Android WebView 壳工程源码（Manifest / Java / res，不含签名密钥）
+migrations/          （预留，当前未启用数据库）
+scripts/             开发/巡检脚本
+.grok/               工作区技能与参考文档
+```
+
+## Android 安装包
+- 现成安装包：`public/download/rota-1.3.1.apk`（Android 7.0+，v2/v3 签名）
+- `android-shell/` 为壳工程源码：WebView 加载线上地址，带相册选图、应用内更新（系统安装器）、版本检查等原生桥接
+- 重新打包 APK 需要 Android SDK（build-tools 34、platform-34），并使用自己的签名密钥：
+  `aapt2 compile/link` → `javac` → `d8` → `zipalign` → `apksigner`
+
+## 发版说明
+每次发版同步修改以下三处，保持版本一致：
+1. `src/lib/release.ts`（`versionCode` / `versionName` / `webVersion` / `url` / `notes`）
+2. `public/update.json`
+3. 新 APK 放到 `public/download/`，并更新 `android-shell/AndroidManifest.xml` 的版本号
+
+网页内容更新即使不换安装包，也需要更新 `webVersion`，这样手机端会提示“有新内容可以看啦”并引导刷新。

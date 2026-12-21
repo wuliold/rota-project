@@ -1,0 +1,733 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { AtSign, Menu, Play, Send, Square, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
+import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
+import { DAILY_CAP, todayKey, useActiveThread, useGroup } from "@/lib/group-store";
+import { extractKeywords } from "@/lib/topics";
+import { applyAppearance } from "@/lib/theme";
+import { previewPathPrefix } from "@/lib/preview-path-prefix";
+import { AppBackdrop } from "@/components/app-backdrop";
+import { UpdateBanner } from "@/components/update-banner";
+import { Sidebar } from "@/components/sidebar";
+import { SettingsDialog } from "@/components/settings-dialog";
+
+const NO_MEMBERS: AppId[] = [];
+const NO_PROMPTS: string[] = [];
+
+function chatUrl(): string {
+  const prefix = previewPathPrefix(window.location.hostname, window.location.pathname);
+  return `${prefix ?? ""}/api/chat`;
+}
+
+function postChat(body: unknown): Promise<ReplyResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", chatUrl());
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.timeout = 30000;
+    xhr.onload = () => {
+      try {
+        resolve(JSON.parse(xhr.responseText) as ReplyResult);
+      } catch {
+        reject(new Error("bad json"));
+      }
+    };
+    xhr.onerror = () => reject(new Error("network"));
+    xhr.ontimeout = () => reject(new Error("timeout"));
+    xhr.send(JSON.stringify(body));
+  });
+}
+
+function clock(at: number): string {
+  const date = new Date(at);
+  return `${`${date.getHours()}`.padStart(2, "0")}:${`${date.getMinutes()}`.padStart(2, "0")}`;
+}
+
+function appsPayload(ids: AppId[], customApps: CustomApp[]) {
+  return ids
+    .map((id) => {
+      const app = lookupApp(id, customApps);
+      if (!app) return null;
+      const persona = "persona" in app ? app.persona : "";
+      return {
+        id: app.id,
+        name: app.name,
+        voice: [persona, app.voice].filter(Boolean).join("；"),
+      };
+    })
+    .filter((app): app is { id: string; name: string; voice: string } => app !== null);
+}
+
+export function GroupApp() {
+  const thread = useActiveThread();
+  const memberIds = thread?.memberIds ?? NO_MEMBERS;
+  const messages = thread?.messages ?? [];
+  const groupName = thread?.name ?? "AI 小群";
+  const rounds = thread?.rounds ?? 0;
+  const roundsDate = thread?.roundsDate ?? "";
+  const topics = thread?.topics ?? [];
+
+  const push = useGroup((state) => state.push);
+  const markRound = useGroup((state) => state.markRound);
+  const rename = useGroup((state) => state.rename);
+  const rememberTopics = useGroup((state) => state.rememberTopics);
+  const autoReply = useGroup((state) => state.autoReply);
+  const customApps = useGroup((state) => state.customApps);
+  const quickPrompts = useGroup((state) => state.quickPrompts);
+  const appearance = useGroup((state) => state.appearance);
+  const backgroundImage = useGroup((state) => state.backgroundImage);
+
+  const [ready, setReady] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [picked, setPicked] = useState<AppId[]>([]);
+  const [busyThreadId, setBusyThreadId] = useState<string | null>(null);
+  const [typingState, setTypingState] = useState<{ threadId: string; text: string } | null>(null);
+  // 等待回复/正在打字都按会话隔离：切到别的群聊时不会串台
+  const pending = Boolean(thread && busyThreadId === thread.id);
+  const typing = typingState && typingState.threadId === thread?.id ? typingState.text : null;
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(groupName);
+  const [dropHot, setDropHot] = useState(false);
+  const [freeChat, setFreeChat] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
+
+  const dragDepth = useRef(0);
+  const endRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const autoCountRef = useRef(0);
+
+  useEffect(() => {
+    void useGroup.persist.rehydrate();
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    applyAppearance(appearance);
+  }, [appearance]);
+
+  useEffect(() => {
+    if (!editing) setTitle(groupName);
+  }, [editing, groupName]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, typing]);
+
+  const members = memberIds.map((id) => lookupApp(id, customApps)).filter((app) => app !== undefined);
+  const talked = messages.some((message) => message.kind !== "system");
+  const blocked = roundsDate !== "" && roundsDate === todayKey() && rounds >= DAILY_CAP;
+
+  function setTypingFor(id: string, text: string | null) {
+    setTypingState((prev) => {
+      if (text === null) return prev && prev.threadId === id ? null : prev;
+      return { threadId: id, text };
+    });
+  }
+
+  function resetTransient() {
+    setFreeChat(false);
+    setPicked([]);
+    setEditing(false);
+    setMentionOpen(false);
+    setDraft("");
+  }
+
+  function togglePick(id: AppId) {
+    setPicked((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  function saveTitle() {
+    rename(title);
+    setEditing(false);
+  }
+
+  function pickTopic(word: string) {
+    setDraft(`刚才说的${word}`);
+    setMenuOpen(false);
+    fieldRef.current?.focus();
+  }
+
+  function historyOf(includeLatest: boolean) {
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    const rows = (active?.messages ?? [])
+      .filter(
+        (message) =>
+          message.kind === "user" || message.kind === "ai" || message.kind === "sticker",
+      )
+      .map((message) => {
+        if (message.kind === "user") return { who: "user", text: message.text };
+        if (message.kind === "ai") return { who: message.who, text: message.text };
+        return { who: message.who, text: `[表情包]${message.caption || message.alt}` };
+      });
+    return includeLatest ? rows.slice(-12) : rows.slice(-13, -1);
+  }
+
+  function pushLine(line: ReplyLine) {
+    if (line.sticker) {
+      push({
+        kind: "sticker",
+        who: line.who,
+        image: line.sticker.image,
+        alt: line.sticker.alt,
+        caption: line.text.slice(0, 24),
+      });
+      if (line.text) rememberTopics(extractKeywords(line.text));
+      return;
+    }
+    push({ kind: "ai", who: line.who, text: line.text });
+    rememberTopics(extractKeywords(line.text));
+  }
+
+  async function send(next?: string) {
+    const raw = (next ?? draft).trim();
+    if (!raw || pending) return;
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    if (!active) return;
+    const threadId = active.id;
+    const day = todayKey();
+    const used = active.roundsDate === day ? active.rounds : 0;
+    if (!active.memberIds.length) {
+      push({ kind: "system", text: "群里还没有 App。先从侧边栏里拉一个进来。" });
+      return;
+    }
+    if (used >= DAILY_CAP) {
+      push({ kind: "system", text: "今天聊得够多了，明天再拉它们说话。" });
+      return;
+    }
+
+    const activePicks = picked.filter((id) => active.memberIds.includes(id));
+    let shown = raw;
+    for (const id of activePicks) {
+      const name = lookupApp(id, state.customApps)?.name;
+      if (name && !shown.includes(`@${name}`)) shown = `@${name} ${shown}`;
+    }
+    const mentionIds = active.memberIds.filter((id) => {
+      const name = lookupApp(id, state.customApps)?.name;
+      return Boolean(name && shown.includes(`@${name}`));
+    });
+
+    push({ kind: "user", text: shown });
+    rememberTopics(extractKeywords(shown));
+    autoCountRef.current = 0;
+    setDraft("");
+    setPicked([]);
+    setMentionOpen(false);
+    setBusyThreadId(threadId);
+    setTypingFor(threadId, "有人在打字");
+
+    const history = historyOf(false);
+    const fresh = useGroup.getState().threads.find((item) => item.id === threadId);
+
+    try {
+      const result = await postChat({
+        groupName: active.name,
+        memberIds: active.memberIds,
+        mentionIds,
+        history,
+        text: shown,
+        auto: false,
+        stickers: true,
+        topics: (fresh?.topics ?? []).map((topic) => topic.word),
+        apps: appsPayload(active.memberIds, state.customApps),
+      });
+      if (useGroup.getState().activeId !== threadId) return;
+      if (!result.ok) {
+        push({ kind: "system", text: result.error });
+        return;
+      }
+      for (let index = 0; index < result.lines.length; index += 1) {
+        const line = result.lines[index]!;
+        if (useGroup.getState().activeId !== threadId) return;
+        setTypingFor(
+          threadId,
+          `${lookupApp(line.who, state.customApps)?.name ?? "App"}${
+            line.sticker ? "正在翻表情包" : "正在打字"
+          }`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, index === 0 ? 280 : 520));
+        if (useGroup.getState().activeId !== threadId) return;
+        pushLine(line);
+      }
+      markRound(day);
+    } catch {
+      if (useGroup.getState().activeId === threadId) {
+        push({ kind: "system", text: "网络断了一下，再发一次试试。" });
+      }
+    } finally {
+      setBusyThreadId((prev) => (prev === threadId ? null : prev));
+      setTypingFor(threadId, null);
+    }
+  }
+
+  async function autoRound() {
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    if (!active || !state.autoReply || !active.memberIds.length) return;
+    const threadId = active.id;
+    const day = todayKey();
+    const used = active.roundsDate === day ? active.rounds : 0;
+    if (used >= DAILY_CAP) return;
+    setBusyThreadId(threadId);
+    setTypingFor(threadId, "有人在打字");
+    try {
+      const result = await postChat({
+        groupName: active.name,
+        memberIds: active.memberIds,
+        mentionIds: [],
+        history: historyOf(true),
+        text: "",
+        auto: true,
+        stickers: true,
+        topics: active.topics.map((topic) => topic.word),
+        apps: appsPayload(active.memberIds, state.customApps),
+      });
+      if (useGroup.getState().activeId !== threadId) return;
+      if (!result.ok) return;
+      const line = result.lines[0];
+      if (!line) return;
+      setTypingFor(
+        threadId,
+        `${lookupApp(line.who, state.customApps)?.name ?? "App"}${
+          line.sticker ? "正在翻表情包" : "正在打字"
+        }`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      if (useGroup.getState().activeId !== threadId) return;
+      pushLine(line);
+      markRound(day);
+      autoCountRef.current += 1;
+    } catch {
+      // 自动接话失败就安静跳过，不打扰用户。
+    } finally {
+      setBusyThreadId((prev) => (prev === threadId ? null : prev));
+      setTypingFor(threadId, null);
+    }
+  }
+
+  async function freeRound() {
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    if (!active || !active.memberIds.length) return;
+    const threadId = active.id;
+    setBusyThreadId(threadId);
+    setTypingFor(threadId, "有人在打字");
+    try {
+      const result = await postChat({
+        groupName: active.name,
+        memberIds: active.memberIds,
+        mentionIds: [],
+        history: historyOf(true),
+        text: "",
+        auto: false,
+        free: true,
+        stickers: true,
+        topics: active.topics.map((topic) => topic.word),
+        apps: appsPayload(active.memberIds, state.customApps),
+      });
+      if (useGroup.getState().activeId !== threadId) return;
+      if (!result.ok) return;
+      const line = result.lines[0];
+      if (!line) return;
+      setTypingFor(
+        threadId,
+        `${lookupApp(line.who, state.customApps)?.name ?? "App"}${
+          line.sticker ? "正在翻表情包" : "正在打字"
+        }`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      if (useGroup.getState().activeId !== threadId) return;
+      pushLine(line);
+    } catch {
+      // 自由聊失败就安静跳过
+    } finally {
+      setBusyThreadId((prev) => (prev === threadId ? null : prev));
+      setTypingFor(threadId, null);
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || !autoReply || freeChat || pending || blocked || !members.length || !talked) return;
+    if (autoCountRef.current >= 2) return;
+    const last = messages[messages.length - 1];
+    if (!last || (last.kind !== "ai" && last.kind !== "sticker")) return;
+    const timer = window.setTimeout(
+      () => {
+        if (document.visibilityState === "hidden") return;
+        void autoRound();
+      },
+      11000 + Math.random() * 7000,
+    );
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, autoReply, freeChat, pending, blocked, messages, members.length, talked]);
+
+  useEffect(() => {
+    if (!freeChat || !ready || pending || !members.length) return;
+    if (draft.trim()) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const timer = window.setTimeout(
+      () => {
+        void freeRound();
+      },
+      3200 + Math.random() * 3600,
+    );
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeChat, ready, pending, members.length, messages.length, draft]);
+
+  return (
+    <div className="relative flex h-dvh overflow-hidden bg-ink text-paper">
+      <AppBackdrop image={backgroundImage} />
+      <aside className="relative hidden w-80 shrink-0 border-r border-white/10 glass md:flex md:flex-col">
+        <Sidebar
+          onOpenSettings={() => setSettingsOpen(true)}
+          onPickTopic={pickTopic}
+          onThreadChange={resetTransient}
+        />
+      </aside>
+      <main
+        className="relative flex min-w-0 flex-1 flex-col"
+        onDragEnter={(event) => {
+          if (!event.dataTransfer.types.includes("application/x-jiqun")) return;
+          event.preventDefault();
+          dragDepth.current += 1;
+          setDropHot(true);
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("application/x-jiqun")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={() => {
+          dragDepth.current -= 1;
+          if (dragDepth.current <= 0) {
+            dragDepth.current = 0;
+            setDropHot(false);
+          }
+        }}
+        onDrop={(event) => {
+          const id = event.dataTransfer.getData("application/x-jiqun") || event.dataTransfer.getData("text/plain");
+          if (id) useGroup.getState().pull(id);
+          dragDepth.current = 0;
+          setDropHot(false);
+          event.preventDefault();
+        }}
+      >
+        {dropHot && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-ink/80">
+            <p className="rounded-full bg-amber px-5 py-3 text-amber-ink">松手，拉进群</p>
+          </div>
+        )}
+        <header className="flex h-16 items-center gap-2 border-b border-white/10 bg-ink/25 px-3 backdrop-blur-md md:px-4">
+          <button
+            type="button"
+            aria-label="打开侧边栏"
+            onClick={() => setMenuOpen(true)}
+            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper md:hidden"
+          >
+            <Menu className="size-5" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="font-display text-xs tracking-[0.22em] text-amber">Rota</p>
+            {editing ? (
+              <input
+                className="h-8 w-full bg-transparent font-display text-lg text-paper outline-none"
+                value={title}
+                maxLength={16}
+                aria-label="群名"
+                autoFocus
+                onChange={(event) => setTitle(event.target.value)}
+                onBlur={saveTitle}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") saveTitle();
+                  if (event.key === "Escape") setEditing(false);
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="block max-w-full truncate font-display text-lg"
+                onClick={() => setEditing(true)}
+              >
+                {groupName}
+              </button>
+            )}
+            <p className="text-xs text-muted">{members.length} 个 App 在群</p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={freeChat}
+            aria-label={freeChat ? "停止自由聊" : "自由聊"}
+            onClick={() => setFreeChat((value) => !value)}
+            disabled={!members.length}
+            className={`flex h-11 shrink-0 items-center gap-1 rounded-full px-3 text-sm transition disabled:opacity-40 ${
+              freeChat ? "btn-accent live-pulse" : "glass-soft border border-white/15 text-paper"
+            }`}
+          >
+            {freeChat ? (
+              <Square className="size-3.5" aria-hidden />
+            ) : (
+              <Play className="size-3.5 text-amber" aria-hidden />
+            )}
+            <span className="whitespace-nowrap">{freeChat ? "停止" : "自由聊"}</span>
+          </button>
+        </header>
+
+        <UpdateBanner />
+
+        <div className="scroller min-h-0 flex-1 overflow-y-auto" aria-live="polite">
+          <div
+            className={
+              talked
+                ? "flex flex-col gap-4 px-4 py-4"
+                : "flex min-h-full flex-col justify-center px-6 py-6"
+            }
+          >
+            {messages.map((message) => {
+              if (message.kind === "system") {
+                return (
+                  <p key={message.id} className="msg-in text-center text-xs text-pretty text-muted">
+                    {message.text}
+                  </p>
+                );
+              }
+              if (message.kind === "user") {
+                return (
+                  <div key={message.id} className="msg-in ms-16 flex flex-col items-end gap-1">
+                    <div className="bubble-me w-fit px-3.5 py-2.5 text-sm leading-normal break-words">
+                      {message.text}
+                    </div>
+                    {ready && message.at > 0 && (
+                      <time className="text-xs text-muted tabular-nums">{clock(message.at)}</time>
+                    )}
+                  </div>
+                );
+              }
+              const app = lookupApp(message.who, customApps);
+              return (
+                <div key={message.id} className="msg-in me-10 flex items-end gap-2">
+                  <button
+                    type="button"
+                    className="app-icon grid h-11 w-11 shrink-0 place-items-center overflow-hidden font-display"
+                    aria-label={`点名${app?.name ?? "App"}`}
+                    onClick={() => {
+                      if (!app) return;
+                      setMentionOpen(true);
+                      togglePick(app.id);
+                    }}
+                  >
+                    {app?.avatar ? (
+                      <img src={app.avatar} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      (app?.mark ?? "?")
+                    )}
+                  </button>
+                  <div className="min-w-0">
+                    <p className="mb-1 text-xs text-muted">{app?.name}</p>
+                    {message.kind === "sticker" ? (
+                      <div className="sticker-wrap">
+                        <img
+                          className="sticker-img"
+                          src={message.image}
+                          alt={message.alt || "表情包"}
+                          loading="lazy"
+                          draggable={false}
+                          onError={(event) => {
+                            const img = event.currentTarget;
+                            if (img.dataset.fallback === "1") return;
+                            img.dataset.fallback = "1";
+                            img.src = `/api/sticker?e=${encodeURIComponent("✨")}&t=${encodeURIComponent(message.alt || "表情")}`;
+                          }}
+                        />
+                        {message.caption ? (
+                          <span className="sticker-caption">{message.caption}</span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="bubble-ai w-fit px-3.5 py-2.5 text-sm leading-normal break-words">
+                        {message.text}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {!talked && (
+              <div className="flex flex-col items-center gap-4 text-center">
+                <div className="flex -space-x-2">
+                  {members.map((app, index) => (
+                    <span
+                      key={app.id}
+                      className="app-icon floaty grid h-14 w-14 place-items-center overflow-hidden border-2 border-white/15 font-display text-xl"
+                      style={{ animationDelay: `${index * 0.4}s` }}
+                    >
+                      {app.avatar ? (
+                        <img src={app.avatar} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        app.mark
+                      )}
+                    </span>
+                  ))}
+                </div>
+                <h1 className="font-display text-2xl text-balance">
+                  {members.length ? "这几个 App 已经在群里" : "群里还是空的"}
+                </h1>
+                <p className="max-w-xs text-sm text-pretty text-muted">
+                  {members.length
+                    ? "发一句，让手机里的 AI 一起回。想加别的，从侧边栏拉进来。"
+                    : "打开侧边栏，把手机里装的 AI 拉进这个群。"}
+                </p>
+                {!members.length && (
+                  <button
+                    type="button"
+                    className="btn-accent h-11 rounded-full px-4 text-sm md:hidden"
+                    onClick={() => setMenuOpen(true)}
+                  >
+                    去拉 App
+                  </button>
+                )}
+                <div className="flex max-w-sm flex-wrap justify-center gap-2">
+                  {(quickPrompts.length ? quickPrompts : NO_PROMPTS).map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="h-11 rounded-full border border-white/15 bg-white/5 px-3 text-sm text-paper backdrop-blur-sm"
+                      onClick={() => {
+                        setDraft(prompt);
+                        fieldRef.current?.focus();
+                      }}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {typing && (
+              <div className="msg-in flex items-center">
+                <span className="typing-pill flex items-center gap-2">
+                  <span className="dots" aria-hidden>
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="text-sm text-muted">{typing}</span>
+                </span>
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+        </div>
+
+        <footer className="pad-safe border-t border-white/10 bg-ink/30 px-4 pt-3 backdrop-blur-xl">
+          {blocked && (
+            <p className="pb-2 text-center text-xs text-muted">今天的群聊额度用完了，明天再来。</p>
+          )}
+          {mentionOpen && members.length > 0 && (
+            <div className="no-scrollbar mb-2 flex gap-2 overflow-x-auto">
+              {members.map((app) => {
+                const on = picked.includes(app.id);
+                return (
+                  <button
+                    key={app.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={`h-10 shrink-0 rounded-full px-3 text-sm transition ${on ? "btn-accent" : "glass-soft text-paper"}`}
+                    onClick={() => togglePick(app.id)}
+                  >
+                    @{app.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <button
+              type="button"
+              aria-label="点名某个 App"
+              aria-pressed={mentionOpen}
+              disabled={!members.length}
+              onClick={() => {
+                const next = !mentionOpen;
+                setMentionOpen(next);
+                if (!next) setPicked([]);
+              }}
+              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition disabled:opacity-40 ${
+                mentionOpen
+                  ? "btn-accent"
+                  : "glass-soft border border-white/10 text-paper"
+              }`}
+            >
+              <AtSign className="size-4" aria-hidden />
+            </button>
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">消息</span>
+              <textarea
+                ref={fieldRef}
+                rows={1}
+                value={draft}
+                maxLength={400}
+                enterKeyHint="send"
+                placeholder={members.length ? "跟群里说一句，或点 @ 点名" : "先从侧边栏把 App 拉进群"}
+                className="max-h-32 min-h-11 w-full resize-none rounded-3xl border border-white/10 bg-white/6 px-4 py-3 text-base leading-normal text-paper outline-none backdrop-blur-md"
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="submit"
+              aria-label="发送"
+              disabled={!draft.trim() || pending}
+              className="btn-accent grid h-11 w-11 shrink-0 place-items-center rounded-full disabled:opacity-40 disabled:shadow-none"
+            >
+              <Send className="size-5" aria-hidden />
+            </button>
+          </form>
+        </footer>
+      </main>
+
+      <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" />
+          <Dialog.Content className="drawer-panel glass-strong fixed inset-y-0 left-0 z-50 flex w-[88vw] max-w-xs flex-col border-r border-white/10 text-paper outline-none md:hidden">
+            <Dialog.Title className="sr-only">侧边栏</Dialog.Title>
+            <Dialog.Description className="sr-only">
+              会话列表、手机里的 AI、最近话题和设置入口
+            </Dialog.Description>
+            <Sidebar
+              onClose={() => setMenuOpen(false)}
+              onOpenSettings={() => {
+                setMenuOpen(false);
+                setSettingsOpen(true);
+              }}
+              onPickTopic={pickTopic}
+              onThreadChange={resetTransient}
+            />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+    </div>
+  );
+}

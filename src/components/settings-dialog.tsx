@@ -1,0 +1,763 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { Check, ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
+import { type ChangeEvent, useEffect, useState } from "react";
+import { APPS, type CustomApp } from "@/data/apps";
+import {
+  DEFAULT_PROMPTS,
+  MAX_CUSTOM_APPS,
+  MAX_PROMPTS,
+  useActiveThread,
+  useGroup,
+} from "@/lib/group-store";
+import { ACCENTS, BGS } from "@/lib/theme";
+import { compressImage, compressSquareImage } from "@/lib/image";
+import {
+  apkDownloadUrl,
+  checkUpdate,
+  CURRENT_WEB_VERSION,
+  currentAppVersion,
+  isLegacyInstaller,
+  nativeBridge,
+  refreshToLatestContent,
+  startNativeUpdate,
+  subscribeUpdateStatus,
+  type UpdateInfo,
+} from "@/lib/app-update";
+
+type TabId = "look" | "content" | "persona" | "update";
+
+const TABS: [TabId, string][] = [
+  ["look", "外观"],
+  ["content", "内容"],
+  ["persona", "人设"],
+  ["update", "更新"],
+];
+
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [tab, setTab] = useState<TabId>("look");
+
+  const appearance = useGroup((state) => state.appearance);
+  const setAppearance = useGroup((state) => state.setAppearance);
+  const rename = useGroup((state) => state.rename);
+  const thread = useActiveThread();
+  const groupName = thread?.name ?? "AI 小群";
+  const quickPrompts = useGroup((state) => state.quickPrompts);
+  const setQuickPrompts = useGroup((state) => state.setQuickPrompts);
+  const customApps = useGroup((state) => state.customApps);
+  const addCustomApp = useGroup((state) => state.addCustomApp);
+  const updateCustomApp = useGroup((state) => state.updateCustomApp);
+  const removeCustomApp = useGroup((state) => state.removeCustomApp);
+  const backgroundImage = useGroup((state) => state.backgroundImage);
+  const setBackgroundImage = useGroup((state) => state.setBackgroundImage);
+
+  const [imageBusy, setImageBusy] = useState(false);
+  const [nameDraft, setNameDraft] = useState(groupName);
+  const [promptDraft, setPromptDraft] = useState("");
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [appName, setAppName] = useState("");
+  const [appMark, setAppMark] = useState("");
+  const [appPersona, setAppPersona] = useState("");
+  const [appVoice, setAppVoice] = useState("");
+  const [appAvatar, setAppAvatar] = useState("");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+
+  const [versionMsg, setVersionMsg] = useState("");
+  const [downloadUrl, setDownloadUrl] = useState("");
+  const [updateCode, setUpdateCode] = useState(0);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [refreshNeeded, setRefreshNeeded] = useState("");
+  const [latestInfo, setLatestInfo] = useState<UpdateInfo | null>(null);
+  const native = nativeBridge();
+  const current = currentAppVersion();
+  const versionLabel = native
+    ? current.code
+      ? `v${current.name || current.code}（${current.code}）`
+      : "未知版本"
+    : "网页版（始终最新）";
+
+  useEffect(() => {
+    if (open) {
+      setTab("look");
+      setVersionMsg("");
+      setDownloadUrl("");
+      setUpdateCode(0);
+      setUpdateBusy(false);
+      setRefreshNeeded("");
+      setLatestInfo(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribeUpdateStatus(({ state, value }) => {
+      if (state === "downloading") {
+        setUpdateBusy(true);
+        const pct = Number(value) || 0;
+        setVersionMsg(pct > 0 ? `正在下载新版 ${pct}%…` : "正在下载新版…");
+      } else if (state === "installing") {
+        setUpdateBusy(true);
+        setVersionMsg("下载完成，请在系统弹窗里点「安装」");
+      } else if (state === "permission") {
+        setUpdateBusy(false);
+        setVersionMsg("请在系统设置里开启「允许安装未知应用」，返回后会自动继续");
+      } else if (state === "cancelled") {
+        setUpdateBusy(false);
+        setVersionMsg("安装没有完成，可以再点一次「立即更新」");
+      } else if (state === "error") {
+        setUpdateBusy(false);
+        setVersionMsg(`更新失败：${value || "请重试"}`);
+      } else if (state === "latest") {
+        setUpdateBusy(false);
+        setVersionMsg("已是最新版本。");
+      }
+    });
+  }, [open]);
+
+  useEffect(() => {
+    if (open) setNameDraft(groupName);
+  }, [open, groupName]);
+
+  function commitName() {
+    const next = nameDraft.trim().slice(0, 16);
+    if (!next) {
+      setNameDraft(groupName);
+      return;
+    }
+    rename(next);
+  }
+
+  function addPrompt() {
+    const value = promptDraft.trim().slice(0, 24);
+    if (!value || quickPrompts.length >= MAX_PROMPTS) return;
+    if (quickPrompts.includes(value)) {
+      setPromptDraft("");
+      return;
+    }
+    setQuickPrompts([...quickPrompts, value]);
+    setPromptDraft("");
+  }
+
+  async function onPickImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !file.type.startsWith("image/")) return;
+    setImageBusy(true);
+    try {
+      const dataUrl = await compressImage(file);
+      setBackgroundImage(dataUrl);
+    } catch {
+      // 图片读取失败时保留原背景
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
+  async function onPickAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !file.type.startsWith("image/")) return;
+    setAvatarBusy(true);
+    try {
+      setAppAvatar(await compressSquareImage(file));
+    } catch {
+      // 图片读取失败就保持原头像
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  function resetAppForm() {
+    setEditingId(null);
+    setAppName("");
+    setAppMark("");
+    setAppPersona("");
+    setAppVoice("");
+    setAppAvatar("");
+  }
+
+  function startEdit(app: CustomApp) {
+    setEditingId(app.id);
+    setAppName(app.name);
+    setAppMark(app.mark);
+    setAppPersona(app.persona);
+    setAppVoice(app.voice);
+    setAppAvatar(app.avatar);
+  }
+
+  function submitApp() {
+    const name = appName.trim().slice(0, 6);
+    if (!name) return;
+    const duplicate = customApps.some((app) => app.name === name && app.id !== editingId);
+    if (duplicate) return;
+    if (editingId) {
+      updateCustomApp(editingId, {
+        name,
+        mark: appMark,
+        persona: appPersona,
+        voice: appVoice,
+        avatar: appAvatar,
+      });
+    } else {
+      if (customApps.length >= MAX_CUSTOM_APPS) return;
+      addCustomApp({
+        name,
+        mark: appMark,
+        persona: appPersona,
+        voice: appVoice,
+        avatar: appAvatar,
+      });
+    }
+    resetAppForm();
+  }
+
+  function openApkInBrowser(url: string) {
+    if (!url) return;
+    const bridge = nativeBridge();
+    if (bridge?.openInBrowser) {
+      bridge.openInBrowser(url);
+    } else {
+      const opened = window.open(url, "_blank", "noopener");
+      if (!opened) window.location.href = url;
+    }
+  }
+
+  function directUpdate() {
+    if (!downloadUrl) return;
+    if (isLegacyInstaller(updateCode) || !native?.startUpdate) {
+      openApkInBrowser(downloadUrl);
+      setVersionMsg("已打开浏览器下载新安装包，下载完点开安装就行。");
+      return;
+    }
+    setUpdateBusy(true);
+    setVersionMsg("正在准备更新…");
+    if (!startNativeUpdate()) {
+      setUpdateBusy(false);
+      openApkInBrowser(downloadUrl);
+      setVersionMsg("已打开浏览器下载新安装包，下载完点开安装就行。");
+    }
+  }
+
+  async function checkForUpdate() {
+    setVersionMsg("正在检查…");
+    setDownloadUrl("");
+    setUpdateBusy(false);
+    setRefreshNeeded("");
+    setLatestInfo(null);
+    const result = await checkUpdate();
+    setUpdateCode(result.currentCode);
+    setLatestInfo(result.latest ?? null);
+    if (result.error) {
+      setVersionMsg(`检查失败：${result.error}，请稍后再试。`);
+    } else if (result.hasUpdate && result.latest) {
+      const latest = result.latest;
+      setDownloadUrl(apkDownloadUrl(latest));
+      if (isLegacyInstaller(result.currentCode)) {
+        setVersionMsg(
+          `发现新版本 v${latest.versionName}，点下面「下载新版安装包」就能装（会打开浏览器下载）。`,
+        );
+      } else {
+        setVersionMsg(`发现新版本 v${latest.versionName}，点下面「立即更新」直接下载安装。`);
+      }
+    } else if (result.hasWebUpdate && result.latest) {
+      setRefreshNeeded(result.latest.webVersion || "新");
+      setVersionMsg(
+        `安装包已是最新，但网页内容有更新（最新内容版本 ${result.latest.webVersion}），点下面「刷新页面」即可看到。`,
+      );
+    } else if (!native) {
+      setVersionMsg(`网页版打开即是最新内容（${CURRENT_WEB_VERSION}），无需更新。`);
+    } else {
+      const latestName = result.latest?.versionName || result.currentName;
+      const latestCode = result.latest?.versionCode || result.currentCode;
+      setVersionMsg(`已是最新版本 v${latestName}（${latestCode}），内容版本 ${CURRENT_WEB_VERSION}。`);
+    }
+  }
+
+  const canSubmitApp =
+    Boolean(appName.trim()) &&
+    !customApps.some((app) => app.name === appName.trim() && app.id !== editingId) &&
+    (Boolean(editingId) || customApps.length < MAX_CUSTOM_APPS);
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
+        <Dialog.Content className="sheet-panel glass-strong fixed left-1/2 top-1/2 z-50 flex max-h-[88dvh] w-[min(92vw,26rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-white/10 p-5 text-paper outline-none">
+          <div className="flex items-start justify-between gap-3">
+            <Dialog.Title className="font-display text-xl">设置</Dialog.Title>
+            <Dialog.Close
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10"
+              aria-label="关闭"
+            >
+              <X className="size-4" aria-hidden />
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="mt-1 text-xs text-pretty text-muted">
+            外观、内容、人设和版本更新，分开管好。
+          </Dialog.Description>
+
+          <div className="no-scrollbar -mx-1 mt-4 flex shrink-0 gap-1.5 overflow-x-auto px-1" role="tablist">
+            {TABS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => setTab(id)}
+                className={`h-9 shrink-0 rounded-full px-4 text-xs transition ${
+                  tab === id ? "btn-accent" : "glass-soft border border-white/10 text-muted"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div key={tab} className="tab-pane min-h-0 flex-1 overflow-y-auto pt-4">
+            {tab === "look" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">主题色</h3>
+                  <div className="mt-2 flex justify-between gap-2">
+                    {ACCENTS.map((accent) => {
+                      const active = appearance.accent === accent.id;
+                      return (
+                        <button
+                          key={accent.id}
+                          type="button"
+                          aria-label={`主题色：${accent.name}`}
+                          aria-pressed={active}
+                          onClick={() => setAppearance({ accent: accent.id })}
+                          className="flex flex-1 flex-col items-center gap-1.5"
+                        >
+                          <span
+                            className={`grid h-9 w-9 place-items-center rounded-full ${active ? "ring-2 ring-paper ring-offset-2 ring-offset-ink-2" : ""}`}
+                            style={{ background: accent.color }}
+                          >
+                            {active && (
+                              <Check className="size-4" style={{ color: accent.ink }} aria-hidden />
+                            )}
+                          </span>
+                          <span className="text-xs text-muted">{accent.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="mt-5">
+                  <h3 className="text-xs text-muted">背景</h3>
+                  <div className="mt-2 flex gap-2">
+                    {BGS.map((bg) => {
+                      const active = appearance.bg === bg.id;
+                      return (
+                        <button
+                          key={bg.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setAppearance({ bg: bg.id })}
+                          className={`flex flex-1 items-center gap-2 rounded-2xl border px-3 py-2 text-sm ${active ? "border-amber text-paper" : "border-white/15 text-muted"}`}
+                        >
+                          <span
+                            className="grid h-6 w-6 shrink-0 place-items-center rounded-lg"
+                            style={{ background: bg.ink }}
+                          >
+                            <span
+                              className="block h-2.5 w-2.5 rounded-full"
+                              style={{ background: bg.raised }}
+                            />
+                          </span>
+                          {bg.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="mt-5">
+                  <h3 className="text-xs text-muted">背景图</h3>
+                  <div className="mt-2 flex items-center gap-2">
+                    <label className="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-white/12 bg-white/6 px-3 text-sm text-paper">
+                      <ImagePlus className="size-4 shrink-0 text-amber" aria-hidden />
+                      <span className="truncate">{backgroundImage ? "从相册换一张" : "从相册选一张"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        aria-label="从相册选择背景图"
+                        className="sr-only"
+                        onChange={(event) => void onPickImage(event)}
+                      />
+                    </label>
+                    {backgroundImage ? (
+                      <button
+                        type="button"
+                        onClick={() => setBackgroundImage("")}
+                        className="h-11 shrink-0 rounded-2xl border border-white/12 px-3 text-sm text-muted"
+                      >
+                        用默认
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="mt-1.5 text-xs text-pretty text-muted">
+                    {imageBusy
+                      ? "图片处理中…"
+                      : "铺满整个聊天背景，自动加暗色遮罩保证文字清楚；手机上会打开相册选图。"}
+                  </p>
+                </section>
+              </div>
+            )}
+
+            {tab === "content" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">当前会话名</h3>
+                  <input
+                    value={nameDraft}
+                    maxLength={16}
+                    aria-label="群名"
+                    onChange={(event) => setNameDraft(event.target.value)}
+                    onBlur={commitName}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        commitName();
+                      }
+                    }}
+                    className="mt-2 h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                  />
+                </section>
+
+                <section className="mt-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs text-muted">
+                      快捷话题（{quickPrompts.length}/{MAX_PROMPTS}）
+                    </h3>
+                    <button
+                      type="button"
+                      className="text-xs text-muted underline-offset-2 hover:underline"
+                      onClick={() => setQuickPrompts(DEFAULT_PROMPTS)}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                  <ul className="mt-2 space-y-1.5">
+                    {quickPrompts.map((prompt) => (
+                      <li
+                        key={prompt}
+                        className="flex items-center gap-2 rounded-2xl border border-white/8 bg-white/6 px-3 py-1.5 text-sm"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{prompt}</span>
+                        <button
+                          type="button"
+                          aria-label={`删除话题：${prompt}`}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted"
+                          onClick={() =>
+                            setQuickPrompts(quickPrompts.filter((item) => item !== prompt))
+                          }
+                        >
+                          <Trash2 className="size-4" aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      value={promptDraft}
+                      maxLength={24}
+                      placeholder="新增一个快捷话题"
+                      aria-label="新增快捷话题"
+                      onChange={(event) => setPromptDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          addPrompt();
+                        }
+                      }}
+                      className="h-11 min-w-0 flex-1 rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={addPrompt}
+                      disabled={!promptDraft.trim() || quickPrompts.length >= MAX_PROMPTS}
+                      className="btn-accent flex h-11 shrink-0 items-center gap-1 rounded-2xl px-3 text-sm disabled:opacity-40"
+                    >
+                      <Plus className="size-4" aria-hidden />
+                      添加
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {tab === "persona" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">
+                    自定义 AI 人设（{customApps.length}/{MAX_CUSTOM_APPS}）
+                  </h3>
+                  <p className="mt-1 text-xs text-pretty text-muted">
+                    给 AI 起名字、写人设和口气；它会出现在侧边栏「手机里的 AI」，拉进群就按你的设定说话。
+                  </p>
+
+                  {customApps.length > 0 && (
+                    <ul className="mt-2 space-y-1.5">
+                      {customApps.map((app) => (
+                        <li
+                          key={app.id}
+                          className="flex items-start gap-2 rounded-2xl border border-white/8 bg-white/6 px-3 py-2"
+                        >
+                          <span className="app-icon grid h-9 w-9 shrink-0 place-items-center overflow-hidden font-display">
+                            {app.avatar ? (
+                              <img src={app.avatar} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              app.mark
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm">{app.name}</span>
+                            <span className="block truncate text-xs text-muted">
+                              {app.persona || "未写人设"}
+                              {app.voice ? ` · ${app.voice}` : ""}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`编辑 ${app.name}`}
+                            onClick={() => startEdit(app)}
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted"
+                          >
+                            <Pencil className="size-4" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除 ${app.name}`}
+                            onClick={() => removeCustomApp(app.id)}
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted"
+                          >
+                            <Trash2 className="size-4" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="mt-3 space-y-2 rounded-2xl border border-white/8 bg-white/5 p-3">
+                    <p className="text-xs text-muted">
+                      {editingId ? "编辑人设" : "新人设"}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="app-icon grid h-12 w-12 shrink-0 place-items-center overflow-hidden font-display text-lg">
+                        {appAvatar ? (
+                          <img src={appAvatar} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          (appMark.trim().slice(0, 1) || appName.trim().slice(0, 1) || "?")
+                        )}
+                      </span>
+                      <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/6 px-3 text-xs text-paper">
+                        <ImagePlus className="size-4 shrink-0 text-amber" aria-hidden />
+                        <span className="truncate">
+                          {avatarBusy
+                            ? "处理中…"
+                            : appAvatar
+                              ? "从相册换一张设定图"
+                              : "从外部导入设定图 / 头像"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          aria-label="导入 AI 头像设定图"
+                          className="sr-only"
+                          onChange={(event) => void onPickAvatar(event)}
+                        />
+                      </label>
+                      {appAvatar ? (
+                        <button
+                          type="button"
+                          onClick={() => setAppAvatar("")}
+                          className="h-10 shrink-0 rounded-full border border-white/12 px-3 text-xs text-muted"
+                        >
+                          移除
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={appName}
+                        maxLength={6}
+                        placeholder="名字（最多 6 字）"
+                        aria-label="自定义 AI 名字"
+                        onChange={(event) => setAppName(event.target.value)}
+                        className="h-11 min-w-0 flex-1 rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                      />
+                      <input
+                        value={appMark}
+                        maxLength={2}
+                        placeholder="头像字"
+                        aria-label="自定义 AI 头像字"
+                        onChange={(event) => setAppMark(event.target.value)}
+                        className="h-11 w-20 shrink-0 rounded-2xl border border-white/8 bg-white/6 px-3 text-center text-sm text-paper outline-none"
+                      />
+                    </div>
+                    <input
+                      value={appPersona}
+                      maxLength={40}
+                      placeholder="人设：身份/性格，比如 毒舌但靠谱的学姐"
+                      aria-label="自定义 AI 人设"
+                      onChange={(event) => setAppPersona(event.target.value)}
+                      className="h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <input
+                      value={appVoice}
+                      maxLength={60}
+                      placeholder="口气：说话方式/口头禅，比如 爱用反问，句子短"
+                      aria-label="自定义 AI 口气"
+                      onChange={(event) => setAppVoice(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          submitApp();
+                        }
+                      }}
+                      className="h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={submitApp}
+                        disabled={!canSubmitApp}
+                        className="btn-accent flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl text-sm disabled:opacity-40"
+                      >
+                        {editingId ? (
+                          <Check className="size-4" aria-hidden />
+                        ) : (
+                          <Plus className="size-4" aria-hidden />
+                        )}
+                        {editingId ? "保存修改" : "加上这个 AI"}
+                      </button>
+                      {editingId ? (
+                        <button
+                          type="button"
+                          onClick={resetAppForm}
+                          className="h-11 shrink-0 rounded-2xl border border-white/12 px-3 text-sm text-muted"
+                        >
+                          取消
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="mt-5">
+                  <details className="rounded-2xl border border-white/8 bg-white/5 px-3 py-2">
+                    <summary className="cursor-pointer text-xs text-muted">
+                      内置人设表（{APPS.length} 个 · 点击展开）
+                    </summary>
+                    <ul className="mt-2 space-y-1.5">
+                      {APPS.map((app) => (
+                        <li key={app.id} className="flex items-start gap-2 rounded-xl bg-white/5 px-2.5 py-2">
+                          <span className="app-icon grid h-8 w-8 shrink-0 place-items-center overflow-hidden font-display text-sm">
+                            {app.avatar ? (
+                              <img src={app.avatar} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              app.mark
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm">{app.name}</span>
+                            <span className="block text-xs text-pretty text-muted">{app.blurb}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </section>
+              </div>
+            )}
+
+            {tab === "update" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">版本更新</h3>
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/6 px-3 py-2">
+                    <span className="min-w-0 flex-1 text-xs text-pretty text-muted">
+                      当前版本：<span className="text-paper">{versionLabel}</span>
+                      {versionMsg ? (
+                        <span className="mt-1 block text-paper">{versionMsg}</span>
+                      ) : null}
+                      {latestInfo ? (
+                        <span className="mt-1 block text-[11px] text-muted">
+                          线上最新：v{latestInfo.versionName}（{latestInfo.versionCode}）
+                          {latestInfo.webVersion ? ` · 内容 ${latestInfo.webVersion}` : ""}
+                        </span>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void checkForUpdate()}
+                      className="h-9 shrink-0 rounded-full bg-white/10 px-3 text-xs text-paper"
+                    >
+                      检查更新
+                    </button>
+                  </div>
+                  {refreshNeeded ? (
+                    <button
+                      type="button"
+                      onClick={refreshToLatestContent}
+                      className="btn-accent mt-2 h-10 w-full rounded-full text-xs"
+                    >
+                      刷新页面
+                    </button>
+                  ) : null}
+                  {downloadUrl ? (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={directUpdate}
+                        disabled={updateBusy}
+                        className="btn-accent h-10 min-w-0 flex-1 rounded-full px-3 text-xs disabled:opacity-50"
+                      >
+                        {isLegacyInstaller(updateCode) || !native?.startUpdate
+                          ? "下载新版安装包"
+                          : updateBusy
+                            ? "更新中…"
+                            : "立即更新"}
+                      </button>
+                      {!(isLegacyInstaller(updateCode) || !native?.startUpdate) && (
+                        <button
+                          type="button"
+                          onClick={() => openApkInBrowser(downloadUrl)}
+                          className="h-10 shrink-0 rounded-full border border-white/15 px-3 text-xs text-paper"
+                        >
+                          浏览器下载
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(downloadUrl).catch(() => {});
+                        }}
+                        className="h-10 shrink-0 rounded-full border border-white/15 px-3 text-xs text-paper"
+                      >
+                        复制链接
+                      </button>
+                    </div>
+                  ) : null}
+                  <p className="mt-2 text-xs text-pretty text-muted">
+                    检测到新版本后可直接在这里点「立即更新」下载并安装；页面顶部也会同步弹出提示条。当前内容版本：{CURRENT_WEB_VERSION}。
+                  </p>
+                </section>
+              </div>
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

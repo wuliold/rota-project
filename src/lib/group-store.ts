@@ -1,0 +1,548 @@
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { type AppId, type CustomApp, isBuiltinAppId, lookupApp } from "@/data/apps";
+import { cleanTopics, mergeTopics, topicsFromMessages, type TopicMemory } from "@/lib/topics";
+import { cleanAppearance, DEFAULT_APPEARANCE, type Appearance } from "@/lib/theme";
+
+export const DAILY_CAP = 24;
+export const MAX_CUSTOM_APPS = 6;
+export const MAX_PROMPTS = 8;
+export const DEFAULT_PROMPTS = [
+  "今晚吃什么，你们各说各的",
+  "用一句话介绍你这个 App",
+  "周末去不去爬山",
+  "谁更适合写周报",
+];
+
+const DEFAULT_MEMBERS: AppId[] = ["doubao", "deepseek", "kimi"];
+
+export type ChatMessage =
+  | { id: string; kind: "user"; text: string; at: number }
+  | { id: string; kind: "ai"; who: AppId; text: string; at: number }
+  | {
+      id: string;
+      kind: "sticker";
+      who: AppId;
+      image: string;
+      alt: string;
+      caption: string;
+      at: number;
+    }
+  | { id: string; kind: "system"; text: string; at: number };
+
+type NewMessage =
+  | { kind: "user"; text: string }
+  | { kind: "ai"; who: AppId; text: string }
+  | { kind: "sticker"; who: AppId; image: string; alt: string; caption: string }
+  | { kind: "system"; text: string };
+
+export type Thread = {
+  id: string;
+  name: string;
+  memberIds: AppId[];
+  messages: ChatMessage[];
+  roundsDate: string;
+  rounds: number;
+  topics: TopicMemory[];
+  createdAt: number;
+  updatedAt: number;
+};
+
+type Persisted = {
+  threads: Thread[];
+  activeId: string;
+  autoReply: boolean;
+  appearance: Appearance;
+  customApps: CustomApp[];
+  quickPrompts: string[];
+  backgroundImage: string;
+};
+
+type GroupState = Persisted & {
+  pull: (id: AppId) => void;
+  kick: (id: AppId) => void;
+  push: (message: NewMessage) => void;
+  markRound: (day: string) => void;
+  rename: (name: string) => void;
+  clearChat: () => void;
+  rememberTopics: (words: string[]) => void;
+  forgetTopic: (word: string) => void;
+  setAutoReply: (on: boolean) => void;
+  setAppearance: (patch: Partial<Appearance>) => void;
+  addCustomApp: (input: {
+    name: string;
+    mark?: string;
+    persona?: string;
+    voice?: string;
+    avatar?: string;
+  }) => void;
+  updateCustomApp: (
+    id: string,
+    input: { name?: string; mark?: string; persona?: string; voice?: string; avatar?: string },
+  ) => void;
+  removeCustomApp: (id: string) => void;
+  setQuickPrompts: (prompts: string[]) => void;
+  setBackgroundImage: (dataUrl: string) => void;
+  newThread: () => void;
+  switchThread: (id: string) => void;
+  deleteThread: (id: string) => void;
+};
+
+export function todayKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = `${now.getMonth() + 1}`.padStart(2, "0");
+  const d = `${now.getDate()}`.padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function uid(): string {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+}
+
+function stamp(partial: NewMessage): ChatMessage {
+  const base = { id: crypto.randomUUID(), at: Date.now() };
+  if (partial.kind === "ai") return { ...base, kind: "ai", who: partial.who, text: partial.text };
+  if (partial.kind === "user") return { ...base, kind: "user", text: partial.text };
+  if (partial.kind === "sticker") {
+    return {
+      ...base,
+      kind: "sticker",
+      who: partial.who,
+      image: partial.image,
+      alt: partial.alt,
+      caption: partial.caption,
+    };
+  }
+  return { ...base, kind: "system", text: partial.text };
+}
+
+function cleanCustomApps(raw: unknown): CustomApp[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomApp[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as {
+      id?: unknown;
+      name?: unknown;
+      mark?: unknown;
+      persona?: unknown;
+      voice?: unknown;
+      avatar?: unknown;
+    };
+    const id = typeof row.id === "string" && /^custom-[a-z0-9]{4,20}$/.test(row.id) ? row.id : "";
+    const name = typeof row.name === "string" ? row.name.trim().slice(0, 6) : "";
+    if (!id || !name || out.some((app) => app.id === id || app.name === name)) continue;
+    const mark = (typeof row.mark === "string" && row.mark.trim() ? row.mark.trim() : name).slice(0, 2);
+    const persona = typeof row.persona === "string" ? row.persona.trim().slice(0, 40) : "";
+    const voice = typeof row.voice === "string" ? row.voice.trim().slice(0, 60) : "";
+    const avatar = cleanAvatar(row.avatar);
+    out.push({ id, name, mark, persona, voice, avatar });
+    if (out.length >= MAX_CUSTOM_APPS) break;
+  }
+  return out;
+}
+
+function cleanAvatar(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  if (!raw.startsWith("data:image/")) return "";
+  if (raw.length > 600_000) return "";
+  return raw;
+}
+
+function cleanPrompts(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return DEFAULT_PROMPTS;
+  const list = raw
+    .map((value) => (typeof value === "string" ? value.trim().slice(0, 24) : ""))
+    .filter(Boolean)
+    .slice(0, MAX_PROMPTS);
+  return list.length ? list : DEFAULT_PROMPTS;
+}
+
+function cleanBackgroundImage(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  if (!raw.startsWith("data:image/")) return "";
+  if (raw.length > 3_800_000) return "";
+  return raw;
+}
+
+function isMessage(value: unknown, allowed: (id: string) => boolean): value is ChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  if (typeof item.id !== "string") return false;
+  const kind = item.kind;
+  if (kind === "user" || kind === "system") {
+    return typeof item.text === "string" && item.text.length <= 2000;
+  }
+  if (kind === "ai") {
+    return (
+      typeof item.who === "string" &&
+      allowed(item.who) &&
+      typeof item.text === "string" &&
+      item.text.length <= 2000
+    );
+  }
+  if (kind === "sticker") {
+    return (
+      typeof item.who === "string" &&
+      allowed(item.who) &&
+      typeof item.image === "string" &&
+      item.image.startsWith("/api/sticker") &&
+      item.image.length <= 2000 &&
+      typeof item.alt === "string" &&
+      item.alt.length <= 40 &&
+      typeof item.caption === "string" &&
+      item.caption.length <= 40
+    );
+  }
+  return false;
+}
+
+function createThread(partial: Partial<Thread> = {}): Thread {
+  const now = Date.now();
+  return {
+    id: partial.id ?? `t-${uid()}`,
+    name: partial.name?.trim().slice(0, 16) || "AI 小群",
+    memberIds: partial.memberIds ? [...partial.memberIds] : [...DEFAULT_MEMBERS],
+    messages: partial.messages ? [...partial.messages] : [],
+    roundsDate: partial.roundsDate ?? "",
+    rounds: partial.rounds ?? 0,
+    topics: partial.topics ? [...partial.topics] : [],
+    createdAt: partial.createdAt ?? now,
+    updatedAt: partial.updatedAt ?? now,
+  };
+}
+
+function cleanThread(raw: unknown, allowed: (id: string) => boolean): Thread | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const id =
+    typeof data.id === "string" && /^[a-z0-9-]{2,40}$/i.test(data.id) ? data.id : `t-${uid()}`;
+  const name =
+    typeof data.name === "string" && data.name.trim() ? data.name.trim().slice(0, 16) : "AI 小群";
+  const memberIds = Array.isArray(data.memberIds)
+    ? [...new Set(data.memberIds.filter((item): item is AppId => typeof item === "string" && allowed(item)))]
+    : [...DEFAULT_MEMBERS];
+  const messages = Array.isArray(data.messages)
+    ? data.messages.filter((item) => isMessage(item, allowed)).slice(-100)
+    : [];
+  const roundsDate = typeof data.roundsDate === "string" ? data.roundsDate : "";
+  const rounds =
+    typeof data.rounds === "number" && Number.isFinite(data.rounds)
+      ? Math.max(0, Math.floor(data.rounds))
+      : 0;
+  const storedTopics = cleanTopics(data.topics);
+  const topics = storedTopics.length ? storedTopics : topicsFromMessages(messages);
+  const now = Date.now();
+  const createdAt = typeof data.createdAt === "number" && Number.isFinite(data.createdAt) ? data.createdAt : now;
+  const updatedAt = typeof data.updatedAt === "number" && Number.isFinite(data.updatedAt) ? data.updatedAt : createdAt;
+  return { id, name, memberIds, messages, roundsDate, rounds, topics, createdAt, updatedAt };
+}
+
+function initialPersisted(): Persisted {
+  const first = createThread();
+  return {
+    threads: [first],
+    activeId: first.id,
+    autoReply: true,
+    appearance: DEFAULT_APPEARANCE,
+    customApps: [],
+    quickPrompts: DEFAULT_PROMPTS,
+    backgroundImage: "",
+  };
+}
+
+function pickPersisted(raw: unknown): Persisted {
+  if (!raw || typeof raw !== "object") return initialPersisted();
+  const data = raw as Partial<Persisted> & Record<string, unknown>;
+  const customApps = cleanCustomApps(data.customApps);
+  const allowed = (id: string) => isBuiltinAppId(id) || customApps.some((app) => app.id === id);
+
+  let threads: Thread[] = [];
+  if (Array.isArray(data.threads)) {
+    threads = data.threads
+      .map((item) => cleanThread(item, allowed))
+      .filter((thread): thread is Thread => thread !== null);
+    const seen = new Set<string>();
+    threads = threads.filter((thread) => {
+      if (seen.has(thread.id)) return false;
+      seen.add(thread.id);
+      return true;
+    });
+  }
+
+  if (!threads.length) {
+    // 兼容旧版本的单会话数据（memberIds / messages / groupName 直接挂在顶层）
+    const legacyMembers = Array.isArray(data.memberIds)
+      ? data.memberIds.filter((id): id is AppId => typeof id === "string" && allowed(id))
+      : [];
+    const legacyMessages = Array.isArray(data.messages)
+      ? data.messages.filter((item) => isMessage(item, allowed)).slice(-100)
+      : [];
+    const legacyTopics = cleanTopics(data.topics);
+    const legacyName =
+      typeof data.groupName === "string" && data.groupName.trim()
+        ? data.groupName.trim().slice(0, 16)
+        : "AI 小群";
+    const legacyRounds =
+      typeof data.rounds === "number" && Number.isFinite(data.rounds)
+        ? Math.max(0, Math.floor(data.rounds))
+        : 0;
+    threads = [
+      createThread({
+        id: "t-main",
+        name: legacyName,
+        memberIds: legacyMembers.length ? legacyMembers : [...DEFAULT_MEMBERS],
+        messages: legacyMessages,
+        topics: legacyTopics.length ? legacyTopics : topicsFromMessages(legacyMessages),
+        rounds: legacyRounds,
+        roundsDate: typeof data.roundsDate === "string" ? data.roundsDate : "",
+      }),
+    ];
+  }
+
+  const activeId =
+    typeof data.activeId === "string" && threads.some((thread) => thread.id === data.activeId)
+      ? data.activeId
+      : threads[0]!.id;
+  const autoReply = typeof data.autoReply === "boolean" ? data.autoReply : true;
+  const appearance = cleanAppearance(data.appearance);
+  const quickPrompts = cleanPrompts(data.quickPrompts);
+  const backgroundImage = cleanBackgroundImage(data.backgroundImage);
+  return { threads, activeId, autoReply, appearance, customApps, quickPrompts, backgroundImage };
+}
+
+function updateActive(state: Persisted, updater: (thread: Thread) => Thread): Partial<Persisted> {
+  return {
+    threads: state.threads.map((thread) =>
+      thread.id === state.activeId ? updater(thread) : thread,
+    ),
+  };
+}
+
+const INITIAL = initialPersisted();
+
+export const useGroup = create<GroupState>()(
+  persist(
+    (set) => ({
+      ...INITIAL,
+      pull: (id) =>
+        set((state) =>
+          updateActive(state, (thread) => {
+            if (thread.memberIds.includes(id)) return thread;
+            const app = lookupApp(id, state.customApps);
+            if (!app) return thread;
+            return {
+              ...thread,
+              memberIds: [...thread.memberIds, id],
+              messages: [
+                ...thread.messages,
+                stamp({ kind: "system", text: `你把${app.name}拉进了群` }),
+              ].slice(-100),
+              updatedAt: Date.now(),
+            };
+          }),
+        ),
+      kick: (id) =>
+        set((state) =>
+          updateActive(state, (thread) => {
+            if (!thread.memberIds.includes(id)) return thread;
+            const app = lookupApp(id, state.customApps);
+            return {
+              ...thread,
+              memberIds: thread.memberIds.filter((memberId) => memberId !== id),
+              messages: [
+                ...thread.messages,
+                stamp({
+                  kind: "system",
+                  text: app ? `${app.name}被移出了群` : "有个 App 被移出了群",
+                }),
+              ].slice(-100),
+              updatedAt: Date.now(),
+            };
+          }),
+        ),
+      push: (partial) =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            messages: [...thread.messages, stamp(partial)].slice(-100),
+            updatedAt: Date.now(),
+          })),
+        ),
+      markRound: (day) =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            roundsDate: day,
+            rounds: thread.roundsDate === day ? thread.rounds + 1 : 1,
+          })),
+        ),
+      rename: (name) =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            name: name.trim().slice(0, 16) || "AI 小群",
+            updatedAt: Date.now(),
+          })),
+        ),
+      clearChat: () =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            messages: [stamp({ kind: "system", text: "聊天记录和话题记忆都清掉了。群里的 App 还在。" })],
+            topics: [],
+            updatedAt: Date.now(),
+          })),
+        ),
+      rememberTopics: (words) =>
+        set((state) => {
+          if (!words.length) return state;
+          return updateActive(state, (thread) => ({
+            ...thread,
+            topics: mergeTopics(thread.topics, words),
+          }));
+        }),
+      forgetTopic: (word) =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            topics: thread.topics.filter((topic) => topic.word !== word),
+            updatedAt: Date.now(),
+          })),
+        ),
+      setAutoReply: (on) => set(() => ({ autoReply: on })),
+      setAppearance: (patch) =>
+        set((state) => ({ appearance: cleanAppearance({ ...state.appearance, ...patch }) })),
+      addCustomApp: ({ name, mark, persona, voice, avatar }) =>
+        set((state) => {
+          const cleanName = name.trim().slice(0, 6);
+          if (!cleanName || state.customApps.length >= MAX_CUSTOM_APPS) return state;
+          if (state.customApps.some((app) => app.name === cleanName)) return state;
+          let id = `custom-${uid()}`;
+          while (state.customApps.some((app) => app.id === id)) id = `custom-${uid()}`;
+          const app: CustomApp = {
+            id,
+            name: cleanName,
+            mark: (mark?.trim() || cleanName).slice(0, 2),
+            persona: (persona ?? "").trim().slice(0, 40),
+            voice: (voice ?? "").trim().slice(0, 60),
+            avatar: cleanAvatar(avatar),
+          };
+          return { customApps: [...state.customApps, app] };
+        }),
+      updateCustomApp: (id, input) =>
+        set((state) => {
+          const target = state.customApps.find((app) => app.id === id);
+          if (!target) return state;
+          const nextName = input.name !== undefined ? input.name.trim().slice(0, 6) : target.name;
+          if (!nextName) return state;
+          if (nextName !== target.name && state.customApps.some((app) => app.name === nextName)) {
+            return state;
+          }
+          return {
+            customApps: state.customApps.map((app) =>
+              app.id !== id
+                ? app
+                : {
+                    ...app,
+                    name: nextName,
+                    mark:
+                      input.mark !== undefined
+                        ? (input.mark.trim() || nextName).slice(0, 2)
+                        : app.mark,
+                    persona:
+                      input.persona !== undefined
+                        ? input.persona.trim().slice(0, 40)
+                        : app.persona,
+                    voice:
+                      input.voice !== undefined ? input.voice.trim().slice(0, 60) : app.voice,
+                    avatar: input.avatar !== undefined ? cleanAvatar(input.avatar) : app.avatar,
+                  },
+            ),
+          };
+        }),
+      removeCustomApp: (id) =>
+        set((state) => {
+          const app = state.customApps.find((item) => item.id === id);
+          if (!app) return state;
+          return {
+            customApps: state.customApps.filter((item) => item.id !== id),
+            threads: state.threads.map((thread) => {
+              if (!thread.memberIds.includes(id)) return thread;
+              return {
+                ...thread,
+                memberIds: thread.memberIds.filter((memberId) => memberId !== id),
+                messages: [
+                  ...thread.messages,
+                  stamp({ kind: "system", text: `${app.name}被删除了` }),
+                ].slice(-100),
+                updatedAt: Date.now(),
+              };
+            }),
+          };
+        }),
+      setQuickPrompts: (prompts) => set(() => ({ quickPrompts: cleanPrompts(prompts) })),
+      setBackgroundImage: (dataUrl) =>
+        set(() => ({ backgroundImage: cleanBackgroundImage(dataUrl) })),
+      newThread: () =>
+        set((state) => {
+          const active = state.threads.find((thread) => thread.id === state.activeId);
+          const members = active?.memberIds.length ? [...active.memberIds] : [...DEFAULT_MEMBERS];
+          const usedNames = new Set(state.threads.map((thread) => thread.name));
+          let n = state.threads.length + 1;
+          let name = `AI 小群 ${n}`;
+          while (usedNames.has(name)) {
+            n += 1;
+            name = `AI 小群 ${n}`;
+          }
+          const thread = createThread({ name, memberIds: members });
+          return { threads: [...state.threads, thread], activeId: thread.id };
+        }),
+      switchThread: (id) =>
+        set((state) =>
+          id !== state.activeId && state.threads.some((thread) => thread.id === id)
+            ? { activeId: id }
+            : state,
+        ),
+      deleteThread: (id) =>
+        set((state) => {
+          const remaining = state.threads.filter((thread) => thread.id !== id);
+          if (!remaining.length || remaining.length === state.threads.length) {
+            if (remaining.length === state.threads.length) return state;
+            const fresh = createThread({ name: "AI 小群" });
+            return { threads: [fresh], activeId: fresh.id };
+          }
+          const activeId = remaining.some((thread) => thread.id === state.activeId)
+            ? state.activeId
+            : remaining[0]!.id;
+          return { threads: remaining, activeId };
+        }),
+    }),
+    {
+      name: "jiqun-2",
+      skipHydration: true,
+      storage: createJSONStorage(() =>
+        typeof window === "undefined"
+          ? { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+          : localStorage,
+      ),
+      partialize: (state) => ({
+        threads: state.threads,
+        activeId: state.activeId,
+        autoReply: state.autoReply,
+        appearance: state.appearance,
+        customApps: state.customApps,
+        quickPrompts: state.quickPrompts,
+        backgroundImage: state.backgroundImage,
+      }),
+      merge: (persisted, current) => ({
+        ...current,
+        ...pickPersisted(persisted),
+      }),
+    },
+  ),
+);
+
+export function useActiveThread(): Thread | undefined {
+  return useGroup((state) => state.threads.find((thread) => thread.id === state.activeId));
+}
