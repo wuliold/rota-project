@@ -1,7 +1,7 @@
 # Rota（拉个群）— AI 群聊应用
 
 把手机里的 AI 应用拉进同一个群，让 AI 娘们像群友一样聊天、发表情包、自己接话。
-当前版本：**v1.3.3（versionCode 12）**，网页内容版本：**2026.12.21.17**
+当前版本：**v1.3.4（versionCode 13）**，网页内容版本：**2026.12.21.18**
 
 ## 功能一览
 - **多群聊**：每个群独立的聊天记录、最近话题、成员、每日额度，互不串台
@@ -13,7 +13,7 @@
 - **聊法**：@点名、自动接话、自由聊（AI 自己聊）、最近聊过话题记忆（标签可删除）
 - **外观**：5 种主题色、3 种背景、自定义背景图（相册选图）、暮色玻璃风格与全套动效
 - **离线拟声引擎**：未配置 `XAI_API_KEY` 时使用本地口语化台词库；配置后自动切换 xAI 模型
-- **手机端**：PWA 安装引导 + 配套 Android WebView 安装包（`public/download/rota-1.3.1.apk`）
+- **手机端**：PWA 安装引导 + 配套 Android WebView 安装包（`public/download/rota-1.3.4.apk`）
 - **应用内更新**：`/api/version` 动态版本接口 + `public/update.json` 静态清单；支持安装包更新与网页内容更新提醒
 - **开源图源**：表情包来自公开网络，仅做演示用途
 
@@ -59,7 +59,7 @@ src/
     api/version.ts   动态版本信息（不缓存）
 public/
   avatars/           AI 娘头像（8 张 + 自定义导入）
-  download/          Android 安装包（rota-1.3.1.apk）
+  download/          Android 安装包（rota-1.3.4.apk）
   update.json        版本清单（兼容旧版客户端）
 android-shell/       Android WebView 壳工程源码（Manifest / Java / res，不含签名密钥）
 migrations/          （预留，当前未启用数据库）
@@ -68,7 +68,7 @@ scripts/             开发/巡检脚本
 ```
 
 ## Android 安装包
-- 现成安装包：`public/download/rota-1.3.1.apk`（Android 7.0+，v2/v3 签名）
+- 现成安装包：`public/download/rota-1.3.4.apk`（Android 7.0+，v2/v3 签名）
 - `android-shell/` 为壳工程源码：WebView 加载线上地址，带相册选图、应用内更新（系统安装器）、版本检查等原生桥接
 - 重新打包 APK 需要 Android SDK（build-tools 34、platform-34），并使用自己的签名密钥：
   `aapt2 compile/link` → `javac` → `d8` → `zipalign` → `apksigner`

@@ -3,12 +3,12 @@
  * 每次发新版（无论是安装包还是网页内容更新）都改这里和 public/update.json。
  */
 export const RELEASE = {
-  versionCode: 12,
-  versionName: "1.3.3",
+  versionCode: 13,
+  versionName: "1.3.4",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.17",
-  url: "/download/rota-1.3.3.apk",
-  notes: "新增外接接口（/接口名 调任意 API）· 更新公告 · 修复安装包闪退",
+  webVersion: "2026.12.21.18",
+  url: "/download/rota-1.3.4.apk",
+  notes: "重编安装包修复打不开（dex字符串表乱序）· 启动异常直接显示原因",
 } as const;
 
 export type ReleaseInfo = typeof RELEASE;
@@ -22,6 +22,17 @@ export type Announcement = {
 };
 
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    version: "1.3.4",
+    date: "2026-12-21",
+    title: "安装包打不开的真正修复",
+    items: [
+      "彻底重编安卓壳：之前只改旧包里的字符串，把 dex 字符串表顺序弄乱了，系统启动校验直接拒绝（所以装得上但点开闪退）",
+      "现在用安卓官方工具链从源码重新编译，字符串表顺序、校验和、签名全部正确",
+      "启动过程加了保护：万一出错会直接把错误显示在屏幕上，不再无声闪退",
+      "版本号 1.3.4（versionCode 13），请先卸载旧版再装",
+    ],
+  },
   {
     version: "1.3.3",
     date: "2026-12-21",

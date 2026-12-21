@@ -129,6 +129,42 @@ public class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    try {
+      initUi(savedInstanceState);
+    } catch (Throwable t) {
+      showFatal(t);
+    }
+  }
+
+  /** 启动失败时把错误直接画在屏幕上，避免"点开就闪退"无从排查。 */
+  private void showFatal(Throwable t) {
+    try {
+      java.io.StringWriter sw = new java.io.StringWriter();
+      t.printStackTrace(new java.io.PrintWriter(sw));
+      String trace = sw.toString();
+      if (trace.length() > 1200) trace = trace.substring(0, 1200);
+      LinearLayout box = new LinearLayout(this);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setBackgroundColor(INK);
+      box.setPadding(48, 96, 48, 48);
+      TextView title = new TextView(this);
+      title.setText("启动出错了");
+      title.setTextColor(PAPER);
+      title.setTextSize(22);
+      title.setTypeface(Typeface.DEFAULT_BOLD);
+      box.addView(title);
+      TextView detail = new TextView(this);
+      detail.setText(trace);
+      detail.setTextColor(MUTED);
+      detail.setTextSize(12);
+      box.addView(detail);
+      setContentView(box);
+    } catch (Throwable ignored) {
+      // 极端情况下保持系统默认行为
+    }
+  }
+
+  private void initUi(Bundle savedInstanceState) {
     Window window = getWindow();
     window.setStatusBarColor(INK);
     window.setNavigationBarColor(INK);
@@ -149,7 +185,7 @@ public class MainActivity extends Activity {
     settings.setSupportZoom(false);
     settings.setAllowFileAccess(false);
     settings.setMediaPlaybackRequiresUserGesture(false);
-    settings.setUserAgentString(settings.getUserAgentString() + " JiqunApp/1.3.1");
+    settings.setUserAgentString(settings.getUserAgentString() + " JiqunApp/1.3.4");
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     }

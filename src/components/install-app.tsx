@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apkDownloadUrl, fetchUpdateInfo } from "@/lib/app-update";
+import { RELEASE } from "@/lib/release";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -66,7 +67,7 @@ export function InstallButton() {
       // 取版本失败时退回包内写死的地址
     }
     if (!url && typeof window !== "undefined") {
-      url = new URL("/download/rota-1.3.2.apk", window.location.origin).toString();
+      url = new URL(RELEASE.url, window.location.origin).toString();
     }
     if (!url) {
       setOpen(true);
