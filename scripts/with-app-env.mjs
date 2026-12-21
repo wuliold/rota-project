@@ -20,7 +20,7 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,11 +111,21 @@ function main(argv) {
     process.exit(2);
   }
   const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  // On Windows npm-installed CLIs are `.cmd` shims that only resolve through a shell.
-  const child = spawn(command, args, {
+  // Resolve `vite` to its JS entry and run it with the current node binary:
+  // works whether or not node_modules/.bin is on PATH (Windows .cmd shims included).
+  let cmd = command;
+  let cmdArgs = args;
+  if (command === "vite") {
+    const viteBin = join(projectRoot(), "node_modules", "vite", "bin", "vite.js");
+    if (existsSync(viteBin)) {
+      cmd = process.execPath;
+      cmdArgs = [viteBin, ...args];
+    }
+  }
+  const child = spawn(cmd, cmdArgs, {
     stdio: "inherit",
     env,
-    shell: process.platform === "win32",
+    shell: process.platform === "win32" && cmd === command,
   });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {

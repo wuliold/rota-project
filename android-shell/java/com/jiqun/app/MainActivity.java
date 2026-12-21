@@ -41,10 +41,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public class MainActivity extends Activity {
-  private static final String SHARECODE = "ZLZB4EKSHE";
-  private static final String BASE_URL = "https://a0f3d5251fb1f8a42.app.workbuddy.host";
+  private static final String SHARECODE = "3JKFHPMDFJ";
+  private static final String BASE_URL = "https://rota-group-chat.app.workbuddy.host";
   private static final String HOME_URL = BASE_URL + "/?sharecode=" + SHARECODE;
-  private static final String HOME_HOST = "a0f3d5251fb1f8a42.app.workbuddy.host";
+  private static final String HOME_HOST = "rota-group-chat.app.workbuddy.host";
   private static final String UPDATE_URL = BASE_URL + "/update.json?sharecode=" + SHARECODE + "&t=";
   private static final int INK = Color.parseColor("#12141a");
   private static final int PAPER = Color.parseColor("#f3efe6");
