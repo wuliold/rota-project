@@ -227,6 +227,15 @@ export function mergeMemory(
 }
 
 /** 从记忆里找用户希望被怎么称呼（取最新的一条） */
+export function mergeMemoryText(
+  items: MemoryItem[],
+  text: string,
+  kind: MemoryKind,
+  meta: { from?: string; at?: number },
+): MemoryItem[] {
+  return mergeMemory(items, { text, kind }, meta);
+}
+
 export function nicknameFrom(memories: Record<string, AiMemory>): string {
   let best = "";
   let bestAt = 0;

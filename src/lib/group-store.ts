@@ -3,9 +3,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { type AppId, type CustomApp, isBuiltinAppId, lookupApp } from "@/data/apps";
 import {
   type AiMemory,
+  type MemoryKind,
   emptyMemory,
   extractMemories,
   mergeMemory,
+  mergeMemoryText,
   sanitizeMemories,
 } from "@/lib/memory";
 import { cleanTopics, mergeTopics, topicsFromMessages, type TopicMemory } from "@/lib/topics";
@@ -108,6 +110,8 @@ type GroupState = Persisted & {
   clearMemories: (appId: string) => void;
   /** 登录后把云端记忆库合并进本地（取等级高的一份 + 合并条目） */
   mergeCloudMemories: (raw: unknown) => void;
+  /** 手动给某个 AI 加一条记忆 */
+  addMemory: (appId: string, text: string, kind: MemoryKind) => void;
 };
 
 export function todayKey(now = new Date()): string {
@@ -620,6 +624,19 @@ export const useGroup = create<GroupState>()(
             };
           }
           return { memories: merged };
+        }),
+      addMemory: (appId, text, kind) =>
+        set((state) => {
+          const prev = state.memories[appId] ?? emptyMemory();
+          return {
+            memories: {
+              ...state.memories,
+              [appId]: {
+                ...prev,
+                memories: mergeMemoryText(prev.memories, text, kind, {}),
+              },
+            },
+          };
         }),
     }),
     {

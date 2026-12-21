@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AtSign, Menu, Play, Send, Square, X } from "lucide-react";
+import { AtSign, Download, Menu, Play, Send, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
 import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
@@ -407,6 +407,39 @@ export function GroupApp() {
     }
   }
 
+  function exportChat() {
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    if (!active) return;
+    const lines: string[] = [];
+    lines.push(`${active.name} · Rota 群聊记录`);
+    lines.push(`导出时间：${new Date().toLocaleString("zh-CN")}`);
+    lines.push("");
+    for (const message of active.messages) {
+      if (message.kind === "system") continue;
+      const when = new Date(message.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+      if (message.kind === "user") {
+        lines.push(`[${when}] 我：${message.text}`);
+      } else if (message.kind === "sticker") {
+        const name = lookupApp(message.who, state.customApps)?.name ?? message.who;
+        lines.push(`[${when}] ${name}：[表情包]${message.caption ? ` ${message.caption}` : ""}`);
+      } else {
+        const name = lookupApp(message.who, state.customApps)?.name ?? message.who;
+        lines.push(`[${when}] ${name}：${message.text}`);
+      }
+    }
+    const text = lines.join("\n");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${active.name}-聊天记录.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   useEffect(() => {
     if (!ready || !autoReply || freeChat || pending || blocked || !members.length || !talked) return;
     if (autoCountRef.current >= 2) return;
@@ -544,6 +577,25 @@ export function GroupApp() {
               <Play className="size-3.5 text-amber" aria-hidden />
             )}
             <span className="whitespace-nowrap">{freeChat ? "停止" : "自由聊"}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="设置"
+            onClick={() => {
+              setSettingsTab("look");
+              setSettingsOpen(true);
+            }}
+            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+          >
+            <Settings className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="导出聊天记录"
+            onClick={exportChat}
+            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+          >
+            <Download className="size-4" aria-hidden />
           </button>
         </header>
 

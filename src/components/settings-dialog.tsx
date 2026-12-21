@@ -10,7 +10,7 @@ import {
   useGroup,
 } from "@/lib/group-store";
 import { ACCENTS, BGS } from "@/lib/theme";
-import { emptyMemory, levelOf } from "@/lib/memory";
+import { emptyMemory, levelOf, type MemoryKind } from "@/lib/memory";
 import { compressImage, compressSquareImage } from "@/lib/image";
 import {
   apkDownloadUrl,
@@ -67,8 +67,12 @@ export function SettingsDialog({
   const memories = useGroup((state) => state.memories);
   const removeMemory = useGroup((state) => state.removeMemory);
   const clearMemories = useGroup((state) => state.clearMemories);
+  const addMemory = useGroup((state) => state.addMemory);
 
   const [imageBusy, setImageBusy] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [memoryKind, setMemoryKind] = useState<MemoryKind>("like");
+  const [memoryApp, setMemoryApp] = useState<string>("");
   const [nameDraft, setNameDraft] = useState(groupName);
   const [promptDraft, setPromptDraft] = useState("");
 
@@ -295,6 +299,14 @@ export function SettingsDialog({
     Boolean(appName.trim()) &&
     !customApps.some((app) => app.name === appName.trim() && app.id !== editingId) &&
     (Boolean(editingId) || customApps.length < MAX_CUSTOM_APPS);
+
+  function submitMemory() {
+    const text = memoryDraft.trim();
+    const appId = memoryApp || APPS[0]?.id;
+    if (!text || !appId) return;
+    addMemory(appId, text, memoryKind);
+    setMemoryDraft("");
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -693,8 +705,53 @@ export function SettingsDialog({
                 <section>
                   <h3 className="text-xs text-muted">养成记忆库</h3>
                   <p className="mt-1 text-[11px] text-pretty text-muted">
-                    每次群聊都会涨一点亲密度，也会记住你说的喜好、称呼和近况；记忆跨群共享，聊得越久越熟。
+                    每次群聊都会涨一点亲密度，也会记住你说的喜好、称呼和近况；记忆跨群共享，聊得越久越熟。也可以手动给某个 AI 记一句。
                   </p>
+                  <div className="mt-3 space-y-2 rounded-2xl border border-white/8 bg-white/5 p-3">
+                    <p className="text-xs text-muted">手动加一条记忆（选 AI + 写一句）</p>
+                    <div className="flex gap-2">
+                      <select
+                        value={memoryApp}
+                        onChange={(event) => setMemoryApp(event.target.value)}
+                        className="h-10 w-32 shrink-0 rounded-2xl border border-white/8 bg-white/6 px-2 text-xs text-paper outline-none"
+                      >
+                        {[...APPS, ...customApps].map((app) => (
+                          <option key={app.id} value={app.id} className="bg-ink">
+                            {app.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={memoryKind}
+                        onChange={(event) => setMemoryKind(event.target.value as MemoryKind)}
+                        className="h-10 w-24 shrink-0 rounded-2xl border border-white/8 bg-white/6 px-2 text-xs text-paper outline-none"
+                      >
+                        <option value="like" className="bg-ink">喜好</option>
+                        <option value="dislike" className="bg-ink">不喜欢</option>
+                        <option value="nickname" className="bg-ink">称呼</option>
+                        <option value="fact" className="bg-ink">近况</option>
+                        <option value="promise" className="bg-ink">约定</option>
+                      </select>
+                      <input
+                        value={memoryDraft}
+                        maxLength={40}
+                        placeholder="比如：喜欢听周杰伦"
+                        onChange={(event) => setMemoryDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") submitMemory();
+                        }}
+                        className="h-10 min-w-0 flex-1 rounded-2xl border border-white/8 bg-white/6 px-3 text-xs text-paper outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={submitMemory}
+                      disabled={!memoryDraft.trim()}
+                      className="btn-accent h-9 w-full rounded-full text-xs disabled:opacity-40"
+                    >
+                      记到它的记忆库里
+                    </button>
+                  </div>
                   <ul className="mt-3 space-y-2">
                     {[...APPS, ...customApps].map((app) => {
                       const memory = memories[app.id] ?? emptyMemory();
