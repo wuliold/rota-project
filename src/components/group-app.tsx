@@ -2,7 +2,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AtSign, Download, ImagePlus, Info, Menu, MoreHorizontal, Play, Send, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
-import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
+import { type ReplyInput, type ReplyLine, type ReplyResult } from "@/lib/group-reply";
+import type { CloudFallbackReason } from "@/lib/group-prompt";
+import { cloudReplyToGroup } from "@/lib/cloud-reply";
 import { DAILY_CAP, todayKey, useActiveThread, useGroup } from "@/lib/group-store";
 import { nicknameFrom } from "@/lib/memory";
 import { extractKeywords } from "@/lib/topics";
@@ -49,6 +51,33 @@ function postChat(body: unknown): Promise<ReplyResult> {
     xhr.ontimeout = () => reject(new Error("timeout"));
     xhr.send(JSON.stringify(body));
   });
+}
+
+/**
+ * 群聊回复主链路：思考层直接走浏览器端云端大模型（SDK 流式，真思考）；
+ * 云端限流/不可用时才退回服务端（xAI Key → 本地引擎），并记下原因给界面提示。
+ */
+async function requestReply(body: ReplyInput): Promise<ReplyResult> {
+  const cloud = await cloudReplyToGroup(body);
+  if (cloud.status === "ok") return { ok: true, lines: cloud.lines, via: "cloud" };
+  if (cloud.reason === "bad_input") {
+    const message = !body.text && !body.auto && !body.free ? "先写一句再发。" : "群里还没有 App。先从手机里拉一个进来。";
+    return { ok: false, error: message };
+  }
+  const result = await postChat(body);
+  if (result.ok) return { ...result, fallbackReason: cloud.reason };
+  return result;
+}
+
+/** 云端思考没成功、退回兜底时，给用户一句明确提示（不刷屏，只在手动发言时提示） */
+function cloudFallbackHint(reason: CloudFallbackReason | undefined): string | null {
+  if (!reason) return null;
+  if (reason === "rate_limited") return "云端大模型正在限流，这轮先用兜底回复，稍后再试会更聪明。";
+  if (reason === "quota") return "云端大模型额度用完了，去 WorkBuddy 控制台看看额度，这轮先用兜底回复。";
+  if (reason === "login_required") return "云端大模型需要登录后用，这轮先用兜底回复。";
+  if (reason === "disabled") return "云端大模型功能没打开，这轮先用兜底回复。";
+  if (reason === "no_model") return "云端没有可用模型，这轮先用兜底回复。";
+  return null;
 }
 
 function externalUrl(): string {
@@ -206,6 +235,8 @@ export function GroupApp() {
   const autoCountRef = useRef(0);
   /** 用户刚说过话的时间：这段时间内先让群友回用户，不急着自由聊 */
   const lastUserAtRef = useRef(0);
+  /** 上次提示「云端限流，先用兜底」的时间：两分钟内不重复提示 */
+  const fallbackHintAtRef = useRef(0);
 
   useEffect(() => {
     void useGroup.persist.rehydrate();
@@ -370,7 +401,8 @@ export function GroupApp() {
       setTypingFor(threadId, "看图说话中");
       const history = historyOf(false);
       const fresh = useGroup.getState().threads.find((item) => item.id === threadId);
-      const result = await postChat({
+      const result = await requestReply({
+        threadId,
         groupName: active.name,
         memberIds: active.memberIds,
         mentionIds: [],
@@ -471,7 +503,8 @@ export function GroupApp() {
     const fresh = useGroup.getState().threads.find((item) => item.id === threadId);
 
     try {
-      const result = await postChat({
+      const result = await requestReply({
+        threadId,
         groupName: active.name,
         memberIds: active.memberIds,
         mentionIds,
@@ -488,6 +521,11 @@ export function GroupApp() {
       if (!result.ok) {
         push({ kind: "system", text: result.error });
         return;
+      }
+      const hint = result.via !== "cloud" ? cloudFallbackHint(result.fallbackReason) : null;
+      if (hint && Date.now() - fallbackHintAtRef.current > 120_000) {
+        fallbackHintAtRef.current = Date.now();
+        push({ kind: "system", text: hint });
       }
       for (let index = 0; index < result.lines.length; index += 1) {
         const line = result.lines[index]!;
@@ -534,7 +572,8 @@ export function GroupApp() {
     setBusyThreadId(threadId);
     setTypingFor(threadId, "有人在打字");
     try {
-      const result = await postChat({
+      const result = await requestReply({
+        threadId,
         groupName: active.name,
         memberIds: active.memberIds,
         mentionIds: [],
@@ -591,7 +630,8 @@ export function GroupApp() {
     setBusyThreadId(threadId);
     setTypingFor(threadId, "有人在打字");
     try {
-      const result = await postChat({
+      const result = await requestReply({
+        threadId,
         groupName: active.name,
         memberIds: active.memberIds,
         mentionIds: [],
