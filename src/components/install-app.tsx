@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { apkDownloadUrl, fetchUpdateInfo } from "@/lib/app-update";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -54,7 +55,40 @@ export function InstallButton() {
 
   if (installed || env?.standalone) return null;
 
+  async function downloadApk() {
+    // 网页上的「安装」直接下载安装包：先取线上版本信息拿到下载地址，
+    // 再交给系统浏览器打开（安卓上会走下载 → 点开安装）。
+    let url = "";
+    try {
+      const info = await fetchUpdateInfo();
+      url = apkDownloadUrl(info);
+    } catch {
+      // 取版本失败时退回包内写死的地址
+    }
+    if (!url && typeof window !== "undefined") {
+      url = new URL("/download/rota-1.3.2.apk", window.location.origin).toString();
+    }
+    if (!url) {
+      setOpen(true);
+      return;
+    }
+    const native = typeof window !== "undefined"
+      ? (window as Window & { JiqunNative?: { openInBrowser?: (url: string) => void } }).JiqunNative
+      : undefined;
+    if (native?.openInBrowser) {
+      native.openInBrowser(url);
+    } else {
+      const opened = window.open(url, "_blank", "noopener");
+      if (!opened) window.location.href = url;
+    }
+  }
+
   async function install() {
+    // 安卓（含 App 内 WebView）直接下载安装包；iOS 不能装 APK，保留 PWA 引导。
+    if (env?.android && !env?.ios) {
+      await downloadApk();
+      return;
+    }
     const current = promptRef.current;
     if (!current) {
       setOpen(true);
@@ -105,11 +139,11 @@ export function InstallButton() {
       <button
         type="button"
         onClick={() => void install()}
-        aria-label="安装到手机"
+        aria-label={env?.android ? "下载安装包" : "安装到手机"}
         className="flex h-11 shrink-0 items-center gap-1 rounded-full border border-amber px-3 text-sm text-amber"
       >
         <Download className="size-4" aria-hidden />
-        安装
+        {env?.android ? "下载安装包" : "安装"}
       </button>
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Portal>

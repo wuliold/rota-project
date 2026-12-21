@@ -33,7 +33,7 @@ public class SignApk {
         new ApkSigner.Builder(signerConfigs)
                 .setInputApk(new File(inputApk))
                 .setOutputApk(new File(outputApk))
-                .setMinSdkVersion(28)
+                .setMinSdkVersion(24)
                 .setV1SigningEnabled(true)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)

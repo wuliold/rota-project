@@ -46,6 +46,11 @@ export function Sidebar({ onClose, onOpenSettings, onOpenAccount, onAddCustomApp
   }, [activeId]);
 
   const apps = allApps(customApps);
+  // QQ 式置顶：置顶群排前面，其余按最近更新排序
+  const sortedThreads = [...threads].sort((a, b) => {
+    if (a.profile.pinned !== b.profile.pinned) return a.profile.pinned ? -1 : 1;
+    return b.updatedAt - a.updatedAt;
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -87,14 +92,16 @@ export function Sidebar({ onClose, onOpenSettings, onOpenAccount, onAddCustomApp
             </button>
           </div>
           <ul className="mt-2 space-y-1.5">
-            {threads.map((item) => {
+            {sortedThreads.map((item) => {
               const active = item.id === activeId;
               const last = item.messages[item.messages.length - 1];
-              const preview = last
-                ? last.kind === "sticker"
+              const preview = !last
+                ? "还没有消息"
+                : last.kind === "sticker"
                   ? `[表情包]${last.caption ? ` ${last.caption}` : ""}`
-                  : last.text
-                : "还没有消息";
+                  : last.kind === "vision"
+                    ? `[图片]${last.caption}`
+                    : last.text;
               return (
                 <li key={item.id}>
                   <div
@@ -115,18 +122,28 @@ export function Sidebar({ onClose, onOpenSettings, onOpenAccount, onAddCustomApp
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-1.5 text-left"
                     >
                       <span
-                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl text-xs font-medium ${
-                          active ? "bg-amber text-amber-ink" : "bg-white/10 text-paper"
+                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl text-lg ${
+                          active ? "bg-amber/25" : "bg-white/10"
                         }`}
                       >
-                        {item.memberIds.length}
+                        {item.profile.avatar.startsWith("data:image/") ? (
+                          <img src={item.profile.avatar} alt="" className="h-full w-full rounded-xl object-cover" />
+                        ) : item.profile.avatar ? (
+                          item.profile.avatar
+                        ) : (
+                          <span className="text-xs font-medium">{item.memberIds.length}</span>
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1">
+                          {item.profile.pinned && <span className="shrink-0 text-[10px] text-amber">置顶</span>}
                           <span className="truncate text-sm text-paper">{item.name}</span>
+                          {item.profile.muted && <span className="shrink-0 text-[11px] text-muted">🔕</span>}
                           {active && <span className="shrink-0 text-[10px] text-amber">当前</span>}
                         </span>
-                        <span className="block truncate text-xs text-muted">{preview}</span>
+                        <span className="block truncate text-xs text-muted">
+                          {item.profile.notice ? `公告：${item.profile.notice}` : preview}
+                        </span>
                       </span>
                     </button>
                     {threads.length > 1 && (

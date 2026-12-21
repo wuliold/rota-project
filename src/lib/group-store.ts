@@ -37,13 +37,60 @@ export type ChatMessage =
       caption: string;
       at: number;
     }
+  | {
+      id: string;
+      kind: "vision";
+      /** 用户上传的图片（压缩后的 data URL） */
+      image: string;
+      /** 识别到的画面描述 */
+      caption: string;
+      /** 看图评论 */
+      comment: string;
+      /** 配的表情包地址（可能为空） */
+      sticker: string;
+      /** 是否真视觉模型识别 */
+      vision: boolean;
+      at: number;
+    }
   | { id: string; kind: "system"; text: string; at: number };
 
 type NewMessage =
   | { kind: "user"; text: string }
   | { kind: "ai"; who: AppId; text: string }
   | { kind: "sticker"; who: AppId; image: string; alt: string; caption: string }
+  | { kind: "vision"; image: string; caption: string; comment: string; sticker: string; vision: boolean }
   | { kind: "system"; text: string };
+
+/** QQ 式群资料：头像、公告、群号、置顶、免打扰、我的群昵称 */
+export type ThreadProfile = {
+  /** 群头像：emoji 或空（空则用默认头像） */
+  avatar: string;
+  /** 群公告 */
+  notice: string;
+  /** 群号（展示用，创建时生成） */
+  number: string;
+  /** 我在本群的昵称 */
+  myNickname: string;
+  /** 置顶 */
+  pinned: boolean;
+  /** 消息免打扰 */
+  muted: boolean;
+};
+
+export const DEFAULT_THREAD_PROFILE: ThreadProfile = {
+  avatar: "",
+  notice: "",
+  number: "",
+  myNickname: "",
+  pinned: false,
+  muted: false,
+};
+
+const AVATAR_EMOJIS = ["🤖", "🐳", "🐉", "🎭", "👾", "🦊", "🐱", "🌙", "⚡", "🍀", "🔥", "🧠"];
+
+export function groupAvatarChoices(): string[] {
+  return [...AVATAR_EMOJIS];
+}
 
 export type Thread = {
   id: string;
@@ -55,6 +102,7 @@ export type Thread = {
   topics: TopicMemory[];
   createdAt: number;
   updatedAt: number;
+  profile: ThreadProfile;
 };
 
 type Persisted = {
@@ -75,6 +123,11 @@ type GroupState = Persisted & {
   push: (message: NewMessage) => void;
   markRound: (day: string) => void;
   rename: (name: string) => void;
+  /** 更新当前群的资料（头像/公告/群昵称/置顶/免打扰） */
+  updateProfile: (patch: Partial<ThreadProfile>) => void;
+  /** 对指定群切换置顶 */
+  togglePin: (id: string) => void;
+  toggleMute: (id: string) => void;
   clearChat: () => void;
   rememberTopics: (words: string[]) => void;
   forgetTopic: (word: string) => void;
@@ -137,6 +190,17 @@ function stamp(partial: NewMessage): ChatMessage {
       image: partial.image,
       alt: partial.alt,
       caption: partial.caption,
+    };
+  }
+  if (partial.kind === "vision") {
+    return {
+      ...base,
+      kind: "vision",
+      image: partial.image,
+      caption: partial.caption,
+      comment: partial.comment,
+      sticker: partial.sticker,
+      vision: partial.vision,
     };
   }
   return { ...base, kind: "system", text: partial.text };
@@ -220,7 +284,44 @@ function isMessage(value: unknown, allowed: (id: string) => boolean): value is C
       item.caption.length <= 40
     );
   }
+  if (kind === "vision") {
+    return (
+      typeof item.image === "string" &&
+      item.image.startsWith("data:image/") &&
+      item.image.length <= 2_000_000 &&
+      typeof item.caption === "string" &&
+      typeof item.comment === "string"
+    );
+  }
   return false;
+}
+
+function cleanGroupAvatar(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  // 自定义图片头像（压缩后的小图）
+  if (raw.startsWith("data:image/")) return raw.length > 320_000 ? "" : raw;
+  // emoji 头像
+  return raw.trim().slice(0, 4);
+}
+
+function cleanProfile(raw: unknown): ThreadProfile {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_THREAD_PROFILE };
+  const data = raw as Record<string, unknown>;
+  const str = (v: unknown, max: number) =>
+    typeof v === "string" ? v.trim().slice(0, max) : "";
+  return {
+    avatar: cleanGroupAvatar(data.avatar),
+    notice: typeof data.notice === "string" ? data.notice.trim().slice(0, 200) : "",
+    number: /^\d{6,12}$/.test(String(data.number ?? "")) ? String(data.number) : makeGroupNumber(),
+    myNickname: str(data.myNickname, 12),
+    pinned: data.pinned === true,
+    muted: data.muted === true,
+  };
+}
+
+function makeGroupNumber(): string {
+  // 群号：6~9 位纯数字，读起来像 QQ 群号
+  return String(Math.floor(100000 + Math.random() * 899999));
 }
 
 function createThread(partial: Partial<Thread> = {}): Thread {
@@ -235,6 +336,7 @@ function createThread(partial: Partial<Thread> = {}): Thread {
     topics: partial.topics ? [...partial.topics] : [],
     createdAt: partial.createdAt ?? now,
     updatedAt: partial.updatedAt ?? now,
+    profile: partial.profile ? cleanProfile(partial.profile) : { ...DEFAULT_THREAD_PROFILE, number: makeGroupNumber() },
   };
 }
 
@@ -261,7 +363,8 @@ function cleanThread(raw: unknown, allowed: (id: string) => boolean): Thread | n
   const now = Date.now();
   const createdAt = typeof data.createdAt === "number" && Number.isFinite(data.createdAt) ? data.createdAt : now;
   const updatedAt = typeof data.updatedAt === "number" && Number.isFinite(data.updatedAt) ? data.updatedAt : createdAt;
-  return { id, name, memberIds, messages, roundsDate, rounds, topics, createdAt, updatedAt };
+  const profile = cleanProfile(data.profile);
+  return { id, name, memberIds, messages, roundsDate, rounds, topics, createdAt, updatedAt, profile };
 }
 
 function initialPersisted(): Persisted {
@@ -417,6 +520,30 @@ export const useGroup = create<GroupState>()(
             updatedAt: Date.now(),
           })),
         ),
+      updateProfile: (patch) =>
+        set((state) =>
+          updateActive(state, (thread) => ({
+            ...thread,
+            profile: cleanProfile({ ...thread.profile, ...patch }),
+            updatedAt: Date.now(),
+          })),
+        ),
+      togglePin: (id) =>
+        set((state) => ({
+          threads: state.threads.map((thread) =>
+            thread.id === id
+              ? { ...thread, profile: { ...thread.profile, pinned: !thread.profile.pinned } }
+              : thread,
+          ),
+        })),
+      toggleMute: (id) =>
+        set((state) => ({
+          threads: state.threads.map((thread) =>
+            thread.id === id
+              ? { ...thread, profile: { ...thread.profile, muted: !thread.profile.muted } }
+              : thread,
+          ),
+        })),
       clearChat: () =>
         set((state) =>
           updateActive(state, (thread) => ({

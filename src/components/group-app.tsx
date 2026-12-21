@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AtSign, Download, Menu, Play, Send, Settings, Square, X } from "lucide-react";
+import { AtSign, Download, ImagePlus, Info, Menu, Play, Send, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
 import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
@@ -7,12 +7,14 @@ import { DAILY_CAP, todayKey, useActiveThread, useGroup } from "@/lib/group-stor
 import { nicknameFrom } from "@/lib/memory";
 import { extractKeywords } from "@/lib/topics";
 import { applyAppearance } from "@/lib/theme";
+import { compressImage } from "@/lib/image";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { AppBackdrop } from "@/components/app-backdrop";
 import { UpdateBanner } from "@/components/update-banner";
 import { Sidebar } from "@/components/sidebar";
 import { SettingsDialog, type SettingsTabId } from "@/components/settings-dialog";
 import { AccountDialog } from "@/components/account-dialog";
+import { GroupInfoDialog } from "@/components/group-info-dialog";
 import { useAccount } from "@/lib/account-store";
 
 const NO_MEMBERS: AppId[] = [];
@@ -45,6 +47,33 @@ function postChat(body: unknown): Promise<ReplyResult> {
 function clock(at: number): string {
   const date = new Date(at);
   return `${`${date.getHours()}`.padStart(2, "0")}:${`${date.getMinutes()}`.padStart(2, "0")}`;
+}
+
+/** 取图片平均色，供识图无 Key 兜底用 */
+function averageColor(dataUrl: string): Promise<[number, number, number]> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 16;
+        canvas.height = 16;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve([200, 200, 200]);
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const { data } = ctx.getImageData(0, 0, 16, 16);
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          r += data[i]!; g += data[i + 1]!; b += data[i + 2]!; n += 1;
+        }
+        resolve([Math.round(r / n), Math.round(g / n), Math.round(b / n)]);
+      } catch {
+        resolve([200, 200, 200]);
+      }
+    };
+    img.onerror = () => resolve([200, 200, 200]);
+    img.src = dataUrl;
+  });
 }
 
 function appsPayload(ids: AppId[], customApps: CustomApp[]) {
@@ -112,6 +141,9 @@ export function GroupApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
   const [accountOpen, setAccountOpen] = useState(false);
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [visionBusy, setVisionBusy] = useState(false);
+  const visionInputRef = useRef<HTMLInputElement>(null);
   const accountStatus = useAccount((state) => state.status);
   const accountCallName = useAccount((state) => state.profile.callName);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -180,11 +212,17 @@ export function GroupApp() {
     const rows = (active?.messages ?? [])
       .filter(
         (message) =>
-          message.kind === "user" || message.kind === "ai" || message.kind === "sticker",
+          message.kind === "user" ||
+          message.kind === "ai" ||
+          message.kind === "sticker" ||
+          message.kind === "vision",
       )
       .map((message) => {
         if (message.kind === "user") return { who: "user", text: message.text };
         if (message.kind === "ai") return { who: message.who, text: message.text };
+        if (message.kind === "vision") {
+          return { who: "user", text: `[发了一张图：${message.caption}]${message.comment ? ` ${message.comment}` : ""}` };
+        }
         return { who: message.who, text: `[表情包]${message.caption || message.alt}` };
       });
     return includeLatest ? rows.slice(-12) : rows.slice(-13, -1);
@@ -204,6 +242,98 @@ export function GroupApp() {
     }
     push({ kind: "ai", who: line.who, text: line.text });
     rememberTopics(extractKeywords(line.text));
+  }
+
+  /** 识图：选一张图 → 看懂内容 → 配一张合适的表情包 → 让群友据此接话 */
+  async function onPickImage(file: File) {
+    if (visionBusy) return;
+    const state = useGroup.getState();
+    const active = state.threads.find((item) => item.id === state.activeId);
+    if (!active) return;
+    if (!active.memberIds.length) {
+      push({ kind: "system", text: "群里还没有 App，先拉一个进来再发图。" });
+      return;
+    }
+    const threadId = active.id;
+    setVisionBusy(true);
+    try {
+      // 压缩到小图：既够识别，也避免撑爆本地存储
+      const image = await compressImage(file, 640, 0.72);
+      const avg = await averageColor(image);
+      const caption = draft.trim();
+      const res = await fetch(chatUrl().replace(/\/api\/chat$/, "/api/vision"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image, avg, text: caption, who: active.name }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        caption?: string;
+        comment?: string;
+        mood?: string;
+        vision?: boolean;
+      };
+      if (!data.ok) throw new Error("识图失败");
+      const mood = data.mood ?? "开心";
+
+      // 按情绪配一张表情包（联网梗图，失败回退到 emoji 图）
+      let sticker = "";
+      try {
+        const sr = await fetch(`/api/sticker?q=${encodeURIComponent(mood)}`);
+        const sj = (await sr.json()) as { ok?: boolean; sticker?: { image?: string } };
+        sticker = sj.sticker?.image ?? `/api/sticker?e=${encodeURIComponent("✨")}&t=${encodeURIComponent(mood)}`;
+      } catch {
+        sticker = `/api/sticker?e=${encodeURIComponent("✨")}&t=${encodeURIComponent(mood)}`;
+      }
+
+      if (useGroup.getState().activeId !== threadId) return;
+      push({
+        kind: "vision",
+        image,
+        caption: data.caption ?? "一张图",
+        comment: data.comment ?? "这图有点东西",
+        sticker,
+        vision: data.vision === true,
+      });
+      setDraft("");
+      rememberTopics(extractKeywords(`${data.caption ?? ""} ${data.comment ?? ""}`));
+
+      // 让群友看着图接一句（用识别结果当话题）
+      setBusyThreadId(threadId);
+      setTypingFor(threadId, "看图说话中");
+      const history = historyOf(false);
+      const fresh = useGroup.getState().threads.find((item) => item.id === threadId);
+      const result = await postChat({
+        groupName: active.name,
+        memberIds: active.memberIds,
+        mentionIds: [],
+        history,
+        text: `看图说话：${data.caption ?? "一张图"}。${data.comment ?? ""}`,
+        auto: true,
+        stickers: true,
+        topics: (fresh?.topics ?? []).map((topic) => topic.word),
+        apps: appsPayload(active.memberIds, state.customApps),
+        memoryByApp: memoryPayload(active.memberIds, state.memories),
+        nickname: nicknameFrom(state.memories) || useAccount.getState().profile.callName,
+      });
+      if (useGroup.getState().activeId !== threadId) return;
+      if (result.ok) {
+        for (const line of result.lines.slice(0, 2)) {
+          if (useGroup.getState().activeId !== threadId) return;
+          await new Promise((resolve) => setTimeout(resolve, 360));
+          pushLine(line);
+        }
+      }
+    } catch {
+      if (useGroup.getState().activeId === threadId) {
+        push({ kind: "system", text: "这张图没看清，换一张试试。" });
+      }
+    } finally {
+      setVisionBusy(false);
+      setBusyThreadId((prev) => (prev === threadId ? null : prev));
+      setTypingFor(threadId, null);
+    }
   }
 
   async function send(next?: string) {
@@ -424,6 +554,8 @@ export function GroupApp() {
       } else if (message.kind === "sticker") {
         const name = lookupApp(message.who, state.customApps)?.name ?? message.who;
         lines.push(`[${when}] ${name}：[表情包]${message.caption ? ` ${message.caption}` : ""}`);
+      } else if (message.kind === "vision") {
+        lines.push(`[${when}] 我：[图片]${message.caption} · ${message.comment}`);
       } else {
         const name = lookupApp(message.who, state.customApps)?.name ?? message.who;
         lines.push(`[${when}] ${name}：${message.text}`);
@@ -581,6 +713,14 @@ export function GroupApp() {
           </button>
           <button
             type="button"
+            aria-label="群资料"
+            onClick={() => setGroupInfoOpen(true)}
+            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+          >
+            <Info className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
             aria-label="设置"
             onClick={() => {
               setSettingsTab("look");
@@ -601,6 +741,19 @@ export function GroupApp() {
         </header>
 
         <UpdateBanner />
+
+        {thread?.profile.notice ? (
+          <button
+            type="button"
+            onClick={() => setGroupInfoOpen(true)}
+            className="flex w-full items-start gap-2 border-b border-amber/40 bg-amber/8 px-4 py-2 text-left text-xs text-paper"
+          >
+            <span className="shrink-0 rounded-md bg-amber px-1.5 py-0.5 font-medium text-amber-ink">
+              公告
+            </span>
+            <span className="min-w-0 flex-1 text-pretty text-muted">{thread.profile.notice}</span>
+          </button>
+        ) : null}
 
         <div className="scroller min-h-0 flex-1 overflow-y-auto" aria-live="polite">
           <div
@@ -623,6 +776,41 @@ export function GroupApp() {
                   <div key={message.id} className="msg-in ms-16 flex flex-col items-end gap-1">
                     <div className="bubble-me w-fit px-3.5 py-2.5 text-sm leading-normal break-words">
                       {message.text}
+                    </div>
+                    {ready && message.at > 0 && (
+                      <time className="text-xs text-muted tabular-nums">{clock(message.at)}</time>
+                    )}
+                  </div>
+                );
+              }
+              if (message.kind === "vision") {
+                return (
+                  <div key={message.id} className="msg-in ms-16 flex flex-col items-end gap-1">
+                    <div className="vision-card w-fit max-w-[85%] overflow-hidden rounded-2xl border border-white/10 bg-white/6">
+                      <img
+                        src={message.image}
+                        alt={message.caption}
+                        className="max-h-64 w-full object-cover"
+                        draggable={false}
+                      />
+                      <div className="space-y-1.5 px-3 py-2">
+                        <p className="flex items-center gap-1.5 text-xs text-amber">
+                          <ImagePlus className="size-3.5" aria-hidden />
+                          识图
+                          {message.vision ? "" : " · 本地"}
+                        </p>
+                        <p className="text-sm text-pretty text-paper">{message.caption}</p>
+                        <p className="text-xs text-pretty text-muted">{message.comment}</p>
+                        {message.sticker && (
+                          <img
+                            src={message.sticker}
+                            alt="配的表情包"
+                            className="sticker-img mt-1 h-20 w-20 object-contain"
+                            loading="lazy"
+                            draggable={false}
+                          />
+                        )}
+                      </div>
                     </div>
                     {ready && message.at > 0 && (
                       <time className="text-xs text-muted tabular-nums">{clock(message.at)}</time>
@@ -777,6 +965,26 @@ export function GroupApp() {
               void send();
             }}
           >
+            <input
+              ref={visionInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void onPickImage(file);
+                event.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              aria-label="识图发表情包"
+              disabled={visionBusy || !members.length}
+              onClick={() => visionInputRef.current?.click()}
+              className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper transition disabled:opacity-40"
+            >
+              <ImagePlus className="size-4" aria-hidden />
+            </button>
             <button
               type="button"
               aria-label="点名某个 App"
@@ -859,6 +1067,7 @@ export function GroupApp() {
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initialTab={settingsTab} />
       <AccountDialog open={accountOpen} onOpenChange={setAccountOpen} />
+      <GroupInfoDialog open={groupInfoOpen} onOpenChange={setGroupInfoOpen} />
     </div>
   );
 }
