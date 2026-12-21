@@ -336,10 +336,13 @@ export function GroupApp() {
       if (!data.ok) throw new Error("识图失败");
       const mood = data.mood ?? "开心";
 
-      // 按情绪配一张表情包（联网梗图，失败回退到 emoji 图）
+      // 按情绪配一张表情包（优先当前群友的专属表情包，失败回退到 emoji 图）
       let sticker = "";
+      const stickerWho = active.memberIds[0];
       try {
-        const sr = await fetch(`/api/sticker?q=${encodeURIComponent(mood)}`);
+        const sr = await fetch(
+          `/api/sticker?q=${encodeURIComponent(mood)}${stickerWho ? `&persona=${encodeURIComponent(stickerWho)}` : ""}`,
+        );
         const sj = (await sr.json()) as { ok?: boolean; sticker?: { image?: string } };
         sticker = sj.sticker?.image ?? `/api/sticker?e=${encodeURIComponent("✨")}&t=${encodeURIComponent(mood)}`;
       } catch {

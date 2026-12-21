@@ -15,9 +15,12 @@ export const Route = createFileRoute("/api/sticker")({
         const emoji = url.searchParams.get("e");
         if (emoji) return emojiImageResponse(emoji);
 
-        // 3) 联网检索一张表情包：/api/sticker?q=干饭
+        // 3) 取一张表情包：/api/sticker?q=干饭&persona=deepseek（有角色专属包时优先本地包）
         if (url.searchParams.has("q")) {
-          const sticker = await resolveSticker(url.searchParams.get("q") || "");
+          const sticker = await resolveSticker(
+            url.searchParams.get("q") || "",
+            url.searchParams.get("persona") || undefined,
+          );
           return Response.json({ ok: true, sticker });
         }
 

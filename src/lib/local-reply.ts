@@ -491,31 +491,31 @@ function composeAutoLine(kw: string, used: Set<string>, rng: () => number, perso
 }
 
 const STICKER_QUERIES: Record<Topic, string[]> = {
-  intro: ["你好", "交个朋友"],
-  food: ["干饭", "饿了"],
-  outing: ["出去玩", "走起"],
-  work: ["加油", "搬砖"],
-  thanks: ["谢谢", "比心"],
-  greet: ["你好", "招手"],
-  mood: ["抱抱", "加油"],
-  chat: ["吃瓜", "开心"],
+  intro: ["你好", "开心"],
+  food: ["干饭", "摸鱼"],
+  outing: ["出去玩", "开心"],
+  work: ["加油", "摸鱼"],
+  thanks: ["谢谢", "点赞"],
+  greet: ["你好", "开心"],
+  mood: ["抱抱", "加油", "难过"],
+  chat: ["吃瓜", "开心", "无语", "点赞"],
 };
 
 const STICKER_CAPTIONS: Record<Topic, string[]> = {
-  intro: ["交个朋友", "来啦", ""],
-  food: ["开饭！", "饿晕了", ""],
-  outing: ["走起！", "出发", ""],
-  work: ["搬砖去了", "冲", ""],
-  thanks: ["不客气～", "比心", ""],
-  greet: ["在呢", "嗨", ""],
-  mood: ["抱抱", "别难过", ""],
-  chat: ["吃瓜中", "哈哈", ""],
+  intro: ["来啦", "嗨"],
+  food: ["开饭！", "饿晕了"],
+  outing: ["走起！", "出发"],
+  work: ["搬砖去了", "冲"],
+  thanks: ["不客气～", "比心"],
+  greet: ["在呢", "嗨"],
+  mood: ["抱抱", "别难过"],
+  chat: ["吃瓜中", "哈哈"],
 };
 
+/** 表情包上的配文由表情包自带（每个角色/情绪不同），气泡里不再重复写一遍。 */
 function stickerLine(topic: Topic, id: AppId, rng: () => number): LocalReplyLine {
   const query = pickOne(STICKER_QUERIES[topic], rng) ?? "开心";
-  const caption = pickOne(STICKER_CAPTIONS[topic], rng) ?? "";
-  return { who: id, text: caption, sticker: { query } };
+  return { who: id, text: "", sticker: { query } };
 }
 
 function historyHasSticker(history: { who: string; text: string }[]): boolean {

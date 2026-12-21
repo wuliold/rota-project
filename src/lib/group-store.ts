@@ -276,7 +276,7 @@ function isMessage(value: unknown, allowed: (id: string) => boolean): value is C
       typeof item.who === "string" &&
       allowed(item.who) &&
       typeof item.image === "string" &&
-      item.image.startsWith("/api/sticker") &&
+      (item.image.startsWith("/api/sticker") || item.image.startsWith("/stickers/")) &&
       item.image.length <= 2000 &&
       typeof item.alt === "string" &&
       item.alt.length <= 40 &&

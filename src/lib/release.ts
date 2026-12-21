@@ -6,9 +6,9 @@ export const RELEASE = {
   versionCode: 13,
   versionName: "1.3.4",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.18",
+  webVersion: "2026.12.21.19",
   url: "/download/rota-1.3.4.apk",
-  notes: "重编安装包修复打不开（dex字符串表乱序）· 启动异常直接显示原因",
+  notes: "表情包重做：每个 AI 有专属表情包（贴合人设、本地加载、秒开）· 重编安装包修复打不开",
 } as const;
 
 export type ReleaseInfo = typeof RELEASE;
@@ -22,6 +22,17 @@ export type Announcement = {
 };
 
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    version: "1.3.5",
+    date: "2026-12-21",
+    title: "表情包专属化",
+    items: [
+      "每个 AI 都有了自己专属的一套表情包：深寻、Kimi 娘、千问、Grok、小龙娘、Claude、Gemini 娘、Z 娘，各 15 种情绪 × 2 张，共 240 张",
+      "表情包直接按角色人设来：干饭、无语、吃瓜、抱抱、加油、晚安、摸鱼……配上每个角色自己的口头禅",
+      "改用本地图片，不再依赖外网抓图，加载秒开、不会再出现跑题的图和加载失败",
+      "顺手补了 生气 / 难过 / 震惊 / 点赞 / 摸鱼 / 出去玩 等情绪，聊天时更贴场景",
+    ],
+  },
   {
     version: "1.3.4",
     date: "2026-12-21",

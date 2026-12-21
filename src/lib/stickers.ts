@@ -1,15 +1,16 @@
 /**
- * 表情包：联网检索较新的表情包。
- * 优先用 Bing 图片（限定近一年）抓中文表情包，其次用 Giphy 动图，最后回退到斗图啦旧库；
+ * 表情包：优先使用每个 AI 角色的专属表情包（本地静态资源，贴合各自人设，秒开且永不失效）；
+ * 角色没有对应情绪时，再联网检索（Bing / Giphy / 斗图啦）；
  * 全部失败时回退到在线 emoji 图片 / 内置 SVG 表情卡，保证 AI 一定能发出表情包。
  * 仅在服务端路由中使用。
  */
+import { STICKER_PACK } from "@/data/sticker-pack";
 
 export type Sticker = {
   image: string;
   alt: string;
   query: string;
-  source: "bing" | "giphy" | "doutula" | "emoji";
+  source: "pack" | "bing" | "giphy" | "doutula" | "emoji";
 };
 
 type PoolItem = { url: string; alt: string };
@@ -50,16 +51,21 @@ let lastPicked = "";
 
 const TERM_RULES: [RegExp, string][] = [
   [/干饭|吃饭|饭|饿|夜宵|火锅|烧烤|奶茶|咖啡|外卖/, "干饭"],
-  [/开心|高兴|哈哈|笑|好耶|快乐|赞|棒|牛|厉害/, "开心"],
-  [/无语|麻了|服了|离谱|吐槽|尴尬|汗/, "无语"],
-  [/吃瓜|八卦|围观/, "吃瓜"],
-  [/抱抱|安慰|难过|累|心疼|摸摸|委屈/, "抱抱"],
+  [/开心|高兴|哈哈|笑|好耶|快乐|爽|嗨皮/, "开心"],
+  [/无语|麻了|服了|离谱|吐槽|尴尬|汗|无奈/, "无语"],
+  [/吃瓜|八卦|围观|看戏/, "吃瓜"],
+  [/抱抱|安慰|难过|累|心疼|摸摸|委屈|想哭/, "抱抱"],
   [/加油|冲|努力|上班|加班|工作|周报|搬砖|考试/, "加油"],
-  [/晚安|睡|困/, "晚安"],
+  [/晚安|睡|困|熬夜/, "晚安"],
   [/谢谢|感谢|辛苦|比心/, "谢谢"],
   [/你好|嗨|早|在吗|打招呼|招手|交个朋友/, "你好"],
   [/出去玩|周末|爬山|出门|走起|旅行|露营/, "出去玩"],
   [/疑问|问号|啥|什么|懵/, "无语"],
+  [/生气|气死|烦|讨厌|滚|别惹/, "生气"],
+  [/难过|伤心|emo|低落|失落/, "难过"],
+  [/震惊|卧槽|天哪|竟然|离谱|惊了/, "震惊"],
+  [/点赞|赞|牛|棒|厉害|666|顶/, "点赞"],
+  [/摸鱼|偷懒|划水|摆烂|划水/, "摸鱼"],
 ];
 
 const EMOJI_MAP: Record<string, string> = {
@@ -76,6 +82,10 @@ const EMOJI_MAP: Record<string, string> = {
   点赞: "👍",
   尴尬: "😅",
   问号: "❓",
+  生气: "😠",
+  难过: "😢",
+  震惊: "😱",
+  摸鱼: "🐟",
 };
 
 /** 中文检索词 → Giphy 英文检索词（Giphy 以英文标签为主）。 */
@@ -431,6 +441,40 @@ function shuffle<T>(list: T[]): T[] {
   return copy;
 }
 
+/** 角色专属表情包：本地静态资源，优先于联网检索。 */
+const PACK_BY_ID = STICKER_PACK.personas;
+const lastPackPicked = new Map<string, string>();
+
+/** 把任意情绪词映射到表情包里的情绪槽位 */
+export function packMoodOf(term: string): string {
+  const normalized = normalizeStickerQuery(term);
+  if (STICKER_PACK.moods.includes(normalized)) return normalized;
+  for (const [pattern, mood] of TERM_RULES) {
+    if (pattern.test(normalized) && STICKER_PACK.moods.includes(mood)) return mood;
+  }
+  return "开心";
+}
+
+/** 取某个角色的一张专属表情包（同一角色尽量不连续发同一张）。自定义 AI 用通用表情包。 */
+export function packSticker(term: string, personaId?: string): Sticker | null {
+  const persona = (personaId && PACK_BY_ID[personaId]) || PACK_BY_ID.generic;
+  if (!persona) return null;
+  const mood = packMoodOf(term);
+  const files = persona.items[mood] ?? persona.items["开心"];
+  if (!files?.length) return null;
+  const key = `${persona.name || "generic"}:${mood}`;
+  const last = lastPackPicked.get(key);
+  const pool = files.length > 1 ? files.filter((file) => file !== last) : files;
+  const chosen = pool[Math.floor(Math.random() * pool.length)] ?? files[0]!;
+  lastPackPicked.set(key, chosen);
+  return {
+    image: chosen,
+    alt: persona.name ? `${persona.name}·${mood}` : mood,
+    query: mood,
+    source: "pack",
+  };
+}
+
 function fallbackSticker(query: string): Sticker {
   const emoji = emojiForTerm(query);
   return {
@@ -444,6 +488,9 @@ function fallbackSticker(query: string): Sticker {
 /** 联网取一张表情包：优先按角色设定找 AI 二创梗图（大肥鱼 / 豆姐 / 大小姐…），再混热梗与通用图，最后回退旧库/emoji。 */
 export async function resolveSticker(rawQuery: string, personaId?: string): Promise<Sticker> {
   const term = normalizeStickerQuery(rawQuery);
+  // 优先：角色专属表情包（本地、贴合人设、秒开）
+  const packed = packSticker(term, personaId);
+  if (packed) return packed;
   const picked = await pickFromSources(term, personaId);
   if (!picked) return fallbackSticker(term);
 
