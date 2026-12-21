@@ -10,6 +10,7 @@ import {
   useGroup,
 } from "@/lib/group-store";
 import { ACCENTS, BGS } from "@/lib/theme";
+import { emptyMemory, levelOf } from "@/lib/memory";
 import { compressImage, compressSquareImage } from "@/lib/image";
 import {
   apkDownloadUrl,
@@ -24,12 +25,14 @@ import {
   type UpdateInfo,
 } from "@/lib/app-update";
 
-type TabId = "look" | "content" | "persona" | "update";
+export type SettingsTabId = "look" | "content" | "persona" | "memory" | "update";
+type TabId = SettingsTabId;
 
 const TABS: [TabId, string][] = [
   ["look", "外观"],
   ["content", "内容"],
   ["persona", "人设"],
+  ["memory", "记忆"],
   ["update", "更新"],
 ];
 
@@ -37,11 +40,16 @@ const TABS: [TabId, string][] = [
 export function SettingsDialog({
   open,
   onOpenChange,
+  initialTab,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialTab?: TabId;
 }) {
-  const [tab, setTab] = useState<TabId>("look");
+  const [tab, setTab] = useState<TabId>(initialTab ?? "look");
+  useEffect(() => {
+    if (open && initialTab) setTab(initialTab);
+  }, [open, initialTab]);
 
   const appearance = useGroup((state) => state.appearance);
   const setAppearance = useGroup((state) => state.setAppearance);
@@ -56,6 +64,9 @@ export function SettingsDialog({
   const removeCustomApp = useGroup((state) => state.removeCustomApp);
   const backgroundImage = useGroup((state) => state.backgroundImage);
   const setBackgroundImage = useGroup((state) => state.setBackgroundImage);
+  const memories = useGroup((state) => state.memories);
+  const removeMemory = useGroup((state) => state.removeMemory);
+  const clearMemories = useGroup((state) => state.clearMemories);
 
   const [imageBusy, setImageBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState(groupName);
@@ -300,7 +311,7 @@ export function SettingsDialog({
             </Dialog.Close>
           </div>
           <Dialog.Description className="mt-1 text-xs text-pretty text-muted">
-            外观、内容、人设和版本更新，分开管好。
+            外观、内容、人设、记忆和版本更新，分开管好。
           </Dialog.Description>
 
           <div className="no-scrollbar -mx-1 mt-4 flex shrink-0 gap-1.5 overflow-x-auto px-1" role="tablist">
@@ -503,7 +514,7 @@ export function SettingsDialog({
                     自定义 AI 人设（{customApps.length}/{MAX_CUSTOM_APPS}）
                   </h3>
                   <p className="mt-1 text-xs text-pretty text-muted">
-                    给 AI 起名字、写人设和口气；它会出现在侧边栏「手机里的 AI」，拉进群就按你的设定说话。
+                    随便加：给 AI 起名字、写人设和口气（可导入相册设定图），它会出现在侧边栏「手机里的 AI」，拉进群就按你的设定说话。
                   </p>
 
                   {customApps.length > 0 && (
@@ -590,8 +601,8 @@ export function SettingsDialog({
                     <div className="flex gap-2">
                       <input
                         value={appName}
-                        maxLength={6}
-                        placeholder="名字（最多 6 字）"
+                        maxLength={12}
+                        placeholder="名字（最多 12 字）"
                         aria-label="自定义 AI 名字"
                         onChange={(event) => setAppName(event.target.value)}
                         className="h-11 min-w-0 flex-1 rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
@@ -607,7 +618,7 @@ export function SettingsDialog({
                     </div>
                     <input
                       value={appPersona}
-                      maxLength={40}
+                      maxLength={80}
                       placeholder="人设：身份/性格，比如 毒舌但靠谱的学姐"
                       aria-label="自定义 AI 人设"
                       onChange={(event) => setAppPersona(event.target.value)}
@@ -615,7 +626,7 @@ export function SettingsDialog({
                     />
                     <input
                       value={appVoice}
-                      maxLength={60}
+                      maxLength={120}
                       placeholder="口气：说话方式/口头禅，比如 爱用反问，句子短"
                       aria-label="自定义 AI 口气"
                       onChange={(event) => setAppVoice(event.target.value)}
@@ -663,11 +674,7 @@ export function SettingsDialog({
                       {APPS.map((app) => (
                         <li key={app.id} className="flex items-start gap-2 rounded-xl bg-white/5 px-2.5 py-2">
                           <span className="app-icon grid h-8 w-8 shrink-0 place-items-center overflow-hidden font-display text-sm">
-                            {app.avatar ? (
-                              <img src={app.avatar} alt="" className="h-full w-full object-cover" />
-                            ) : (
-                              app.mark
-                            )}
+                            <img src={app.avatar} alt="" className="h-full w-full object-cover" />
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block text-sm">{app.name}</span>
@@ -677,6 +684,80 @@ export function SettingsDialog({
                       ))}
                     </ul>
                   </details>
+                </section>
+              </div>
+            )}
+
+            {tab === "memory" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">养成记忆库</h3>
+                  <p className="mt-1 text-[11px] text-pretty text-muted">
+                    每次群聊都会涨一点亲密度，也会记住你说的喜好、称呼和近况；记忆跨群共享，聊得越久越熟。
+                  </p>
+                  <ul className="mt-3 space-y-2">
+                    {[...APPS, ...customApps].map((app) => {
+                      const memory = memories[app.id] ?? emptyMemory();
+                      const lv = levelOf(memory.exp);
+                      return (
+                        <li key={app.id} className="rounded-2xl border border-white/8 bg-white/5 px-3 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <span className="app-icon grid h-10 w-10 shrink-0 place-items-center overflow-hidden font-display text-sm">
+                              {"avatar" in app && app.avatar ? (
+                                <img src={app.avatar} alt="" className="h-full w-full object-cover" />
+                              ) : (
+                                app.name.slice(0, 1)
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-sm text-paper">{app.name}</span>
+                                <span className="shrink-0 text-[11px] text-amber">Lv.{lv.level} · {lv.name}</span>
+                              </div>
+                              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+                                <div className="h-full rounded-full bg-amber" style={{ width: `${Math.round(lv.progress * 100)}%` }} />
+                              </div>
+                              <div className="mt-1 text-[11px] text-muted">
+                                亲密度 {memory.exp}
+                                {lv.next !== null ? ` · 还差 ${lv.toNext} 升级` : " · 已满级"} · 一起聊过 {memory.rounds} 轮
+                              </div>
+                            </div>
+                          </div>
+                          {memory.memories.length ? (
+                            <>
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {[...memory.memories]
+                                  .sort((a, b) => b.at - a.at)
+                                  .map((item) => (
+                                    <span key={item.id} className="inline-flex items-center gap-1 rounded-full bg-white/8 py-1 pl-2.5 pr-1 text-[11px] text-paper">
+                                      <span>{item.text}</span>
+                                      {item.hits > 1 ? <span className="text-muted">×{item.hits}</span> : null}
+                                      <button
+                                        type="button"
+                                        aria-label={`忘掉：${item.text}`}
+                                        onClick={() => removeMemory(app.id, item.id)}
+                                        className="grid h-5 w-5 place-items-center rounded-full text-muted hover:bg-white/10 hover:text-paper"
+                                      >
+                                        <X className="size-3" aria-hidden />
+                                      </button>
+                                    </span>
+                                  ))}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => clearMemories(app.id)}
+                                className="mt-1.5 text-[11px] text-muted underline-offset-2 hover:underline"
+                              >
+                                忘掉它的全部记忆
+                              </button>
+                            </>
+                          ) : (
+                            <p className="mt-1.5 text-[11px] text-muted">还没记住什么，多聊几句它就记住你了。</p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </section>
               </div>
             )}

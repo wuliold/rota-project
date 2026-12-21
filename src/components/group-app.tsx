@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
 import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
 import { DAILY_CAP, todayKey, useActiveThread, useGroup } from "@/lib/group-store";
+import { nicknameFrom } from "@/lib/memory";
 import { extractKeywords } from "@/lib/topics";
 import { applyAppearance } from "@/lib/theme";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { AppBackdrop } from "@/components/app-backdrop";
 import { UpdateBanner } from "@/components/update-banner";
 import { Sidebar } from "@/components/sidebar";
-import { SettingsDialog } from "@/components/settings-dialog";
+import { SettingsDialog, type SettingsTabId } from "@/components/settings-dialog";
 
 const NO_MEMBERS: AppId[] = [];
 const NO_PROMPTS: string[] = [];
@@ -59,6 +60,20 @@ function appsPayload(ids: AppId[], customApps: CustomApp[]) {
     .filter((app): app is { id: string; name: string; voice: string } => app !== null);
 }
 
+/** 把当前群成员各自的记忆（跨群共享）带给服务端，回复时才能想起旧事 */
+function memoryPayload(ids: AppId[], memories: Record<string, { memories: { text: string; at: number; hits: number }[] }>) {
+  const out: Record<string, string[]> = {};
+  for (const id of ids) {
+    const list = memories[id]?.memories ?? [];
+    if (!list.length) continue;
+    out[id] = [...list]
+      .sort((a, b) => b.hits * 1000 + b.at - (a.hits * 1000 + a.at))
+      .slice(0, 8)
+      .map((item) => item.text);
+  }
+  return out;
+}
+
 export function GroupApp() {
   const thread = useActiveThread();
   const memberIds = thread?.memberIds ?? NO_MEMBERS;
@@ -92,6 +107,7 @@ export function GroupApp() {
   const [freeChat, setFreeChat] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
   const [mentionOpen, setMentionOpen] = useState(false);
 
   const dragDepth = useRef(0);
@@ -236,6 +252,8 @@ export function GroupApp() {
         stickers: true,
         topics: (fresh?.topics ?? []).map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
+        memoryByApp: memoryPayload(active.memberIds, state.memories),
+        nickname: nicknameFrom(state.memories),
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) {
@@ -255,6 +273,15 @@ export function GroupApp() {
         if (useGroup.getState().activeId !== threadId) return;
         pushLine(line);
       }
+      // 养成：涨亲密度 + 从用户这句话里记住新东西（跨群共享）
+      useGroup.getState().recordChat({
+        memberIds: active.memberIds,
+        responderIds: result.lines.map((line) => line.who),
+        mentionIds,
+        text: shown,
+        threadId,
+        threadName: active.name,
+      });
       markRound(day);
     } catch {
       if (useGroup.getState().activeId === threadId) {
@@ -287,6 +314,8 @@ export function GroupApp() {
         stickers: true,
         topics: active.topics.map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
+        memoryByApp: memoryPayload(active.memberIds, state.memories),
+        nickname: nicknameFrom(state.memories),
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) return;
@@ -301,6 +330,14 @@ export function GroupApp() {
       await new Promise((resolve) => setTimeout(resolve, 420));
       if (useGroup.getState().activeId !== threadId) return;
       pushLine(line);
+      useGroup.getState().recordChat({
+        memberIds: active.memberIds,
+        responderIds: [line.who],
+        mentionIds: [],
+        text: "",
+        threadId,
+        threadName: active.name,
+      });
       markRound(day);
       autoCountRef.current += 1;
     } catch {
@@ -330,6 +367,8 @@ export function GroupApp() {
         stickers: true,
         topics: active.topics.map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
+        memoryByApp: memoryPayload(active.memberIds, state.memories),
+        nickname: nicknameFrom(state.memories),
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) return;
@@ -344,6 +383,14 @@ export function GroupApp() {
       await new Promise((resolve) => setTimeout(resolve, 420));
       if (useGroup.getState().activeId !== threadId) return;
       pushLine(line);
+      useGroup.getState().recordChat({
+        memberIds: active.memberIds,
+        responderIds: [line.who],
+        mentionIds: [],
+        text: "",
+        threadId,
+        threadName: active.name,
+      });
     } catch {
       // 自由聊失败就安静跳过
     } finally {
@@ -387,7 +434,14 @@ export function GroupApp() {
       <AppBackdrop image={backgroundImage} />
       <aside className="relative hidden w-80 shrink-0 border-r border-white/10 glass md:flex md:flex-col">
         <Sidebar
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsTab("look");
+            setSettingsOpen(true);
+          }}
+          onAddCustomApp={() => {
+            setSettingsTab("persona");
+            setSettingsOpen(true);
+          }}
           onPickTopic={pickTopic}
           onThreadChange={resetTransient}
         />
@@ -718,6 +772,12 @@ export function GroupApp() {
               onClose={() => setMenuOpen(false)}
               onOpenSettings={() => {
                 setMenuOpen(false);
+                setSettingsTab("look");
+                setSettingsOpen(true);
+              }}
+              onAddCustomApp={() => {
+                setMenuOpen(false);
+                setSettingsTab("persona");
                 setSettingsOpen(true);
               }}
               onPickTopic={pickTopic}
@@ -727,7 +787,7 @@ export function GroupApp() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initialTab={settingsTab} />
     </div>
   );
 }

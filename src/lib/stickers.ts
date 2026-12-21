@@ -98,6 +98,62 @@ const GIPHY_QUERY: Record<string, string> = {
   招手: "waving hello",
 };
 
+/**
+ * 2026 爆火的 AI 拟人 / 二创梗图关键词：大肥鱼(鲸鱼娘)、豆姐、千问大小姐、Claude 大小姐等。
+ * 发送表情包时优先按角色找对应的二创表情，再混一些全网热梗，避免搜出来全是通用老图。
+ */
+const PERSONA_HINTS: Record<string, string[]> = {
+  deepseek: ["大肥鱼", "鲸鱼娘", "蓝鲸女仆", "DeepSeek娘"],
+  qianwen: ["千问大小姐", "千问"],
+  claude: ["Claude大小姐", "Claude娘", "大小姐"],
+  chatgpt: ["ChatGPT娘", "小龙娘", "GPT娘"],
+  grok: ["Grok娘", "Grok", "哥特精灵"],
+  kimi: ["Kimi娘", "Kimi"],
+  gemini: ["Gemini娘", "Gemini"],
+  zhipu: ["智谱清言", "Z娘"],
+};
+
+/** 和角色设定强相关的专属梗词：优先于通用情绪词去搜 */
+const PERSONA_MEMES: Record<string, string[]> = {
+  deepseek: ["大肥鱼 干饭", "鲸鱼娘 吃白饭", "大肥鱼 委屈", "DeepSeek 摸鱼", "鲸鱼娘 女仆"],
+  qianwen: ["千问大小姐 干饭", "千问 无语", "千问大小姐 生气", "千问 抱抱"],
+  claude: ["Claude大小姐 无语", "Claude 傲娇", "Claude大小姐 嘴硬", "Claude娘 生气"],
+  chatgpt: ["ChatGPT娘 傲娇", "小龙娘 生气", "GPT娘 害羞", "ChatGPT娘 吃醋"],
+  grok: ["Grok娘 无语", "Grok 毒舌", "Grok娘 看戏", "Grok 摸鱼"],
+  kimi: ["Kimi娘 记笔记", "Kimi 加油"],
+  gemini: ["Gemini娘 开心", "Gemini 猫娘"],
+  zhipu: ["智谱清言 无语", "Z娘 吐槽"],
+};
+
+const TREND_QUERIES = [
+  "AI娘 表情包",
+  "AI 二创 表情包",
+  "大肥鱼 表情包",
+  "豆姐 表情包",
+  "千问大小姐 表情包",
+  "AI 拟人 表情包",
+];
+
+function buildBingQueries(term: string, personaId?: string): string[] {
+  const out: string[] = [];
+  if (personaId) {
+    const memes = PERSONA_MEMES[personaId];
+    if (memes?.length) {
+      out.push(memes[Math.floor(Math.random() * memes.length)]!);
+    }
+    const hints = PERSONA_HINTS[personaId];
+    if (hints?.length) {
+      const hint = hints[Math.floor(Math.random() * hints.length)]!;
+      out.push(`${hint} ${term}`, `${hint} 表情包`);
+    }
+  }
+  if (Math.random() < 0.45) {
+    out.push(TREND_QUERIES[Math.floor(Math.random() * TREND_QUERIES.length)]!);
+  }
+  out.push(`${term} 表情包`);
+  return [...new Set(out)].slice(0, 4);
+}
+
 const BAD_WORD_RE =
   /滚|傻|蠢|操|妈|逼|屎|尿|贱|婊|嫖|杀|死|坟|尼玛|卧槽|色情|裸|fuck|shit|porn|nude|sex|kill|blood|gun/i;
 const STOCK_HOST_RE =
@@ -210,9 +266,13 @@ function bingRank(url: string): number {
   return 4;
 }
 
-function parseBingPool(html: string, term: string): PoolItem[] {
+function parseBingPool(html: string, term: string, query = ""): PoolItem[] {
   const rows: PoolItem[] = [];
   const seen = new Set<string>();
+  const tokens = query
+    .replace(/表情包/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 2);
   for (const match of html.matchAll(/m="(\{[^"]+\})"/g)) {
     let data: { murl?: string; t?: string };
     try {
@@ -226,10 +286,13 @@ function parseBingPool(html: string, term: string): PoolItem[] {
     const title = normalizeTitle(data.t ?? "");
     if (title && STOCK_TITLE_RE.test(title)) continue;
     if (BAD_WORD_RE.test(title)) continue;
-    // 只要和表情包 / 梗图相关的结果，过滤掉跑题的图片
-    if (title && !/表情|斗图|梗图|沙雕|熊猫头|搞笑|笑死|可爱|萌/.test(title) && !title.includes(term)) {
-      continue;
-    }
+    // 只要和表情包 / 梗图 / AI 二创相关的结果，过滤掉跑题的图
+    const relevant =
+      !title ||
+      /表情|斗图|梗图|沙雕|熊猫头|搞笑|笑死|可爱|萌|娘|二创|AI|大肥鱼|鲸鱼|豆姐|豆包|千问|Claude|Grok|GPT|Kimi|Gemini|元宝|智谱|摸鱼|干饭|白饭|抽象|发疯|打工|打工人/i.test(title) ||
+      title.includes(term) ||
+      tokens.some((token) => title.includes(token));
+    if (!relevant) continue;
     seen.add(url);
     rows.push({ url, alt: title.slice(0, 16) || "表情包" });
     if (rows.length >= 30) break;
@@ -242,12 +305,13 @@ function parseBingPool(html: string, term: string): PoolItem[] {
   return good.length >= 6 ? good : ranked.map((row) => row.item);
 }
 
-async function fetchBingPool(term: string): Promise<PoolItem[]> {
-  const key = `bing:${term}`;
+async function fetchBingPool(query: string): Promise<PoolItem[]> {
+  const key = `bing:${query}`;
   const cached = poolCache.get(key);
   if (cached && Date.now() - cached.at < POOL_TTL) return cached.items;
   try {
-    const url = `https://www.bing.com/images/async?q=${encodeURIComponent(`${term} 表情包`)}&first=0&count=30&qft=+filterui:age-lt-year`;
+    const fullQuery = query.includes("表情包") ? query : `${query} 表情包`;
+    const url = `https://www.bing.com/images/async?q=${encodeURIComponent(fullQuery)}&first=0&count=30&qft=+filterui:age-lt-year`;
     const response = await fetch(url, {
       headers: {
         "User-Agent": DESKTOP_UA,
@@ -257,7 +321,7 @@ async function fetchBingPool(term: string): Promise<PoolItem[]> {
       signal: AbortSignal.timeout(3200),
     });
     if (!response.ok) return [];
-    const items = parseBingPool(await response.text(), term);
+    const items = parseBingPool(await response.text(), query, fullQuery);
     if (items.length) {
       if (poolCache.size > 60) poolCache.clear();
       poolCache.set(key, { at: Date.now(), items });
@@ -377,48 +441,45 @@ function fallbackSticker(query: string): Sticker {
   };
 }
 
-/** 联网取一张表情包：新版中文图优先，其次 Giphy 动图，再回退旧库/emoji。 */
-export async function resolveSticker(rawQuery: string): Promise<Sticker> {
+/** 联网取一张表情包：优先按角色设定找 AI 二创梗图（大肥鱼 / 豆姐 / 大小姐…），再混热梗与通用图，最后回退旧库/emoji。 */
+export async function resolveSticker(rawQuery: string, personaId?: string): Promise<Sticker> {
   const term = normalizeStickerQuery(rawQuery);
-  const preferGiphy = Math.random() < 0.3;
-  const first: "bing" | "giphy" = preferGiphy ? "giphy" : "bing";
-  const second: "bing" | "giphy" = preferGiphy ? "bing" : "giphy";
+  const picked = await pickFromSources(term, personaId);
+  if (!picked) return fallbackSticker(term);
 
-  const load = (source: "bing" | "giphy") =>
-    (source === "bing" ? fetchBingPool(term) : fetchGiphyPool(term)).then((items) => ({
-      source,
-      items,
-    }));
-
-  // 两个来源并发请求：先用首选来源，没有结果再用备用来源
-  const firstTask = load(first);
-  const secondTask = load(second);
-  let pickedSource: { source: "bing" | "giphy" | "doutula"; items: PoolItem[] } | null = null;
-
-  const firstResult = await firstTask;
-  if (firstResult.items.length) {
-    pickedSource = firstResult;
-  } else {
-    const secondResult = await secondTask;
-    if (secondResult.items.length) pickedSource = secondResult;
-  }
-  if (!pickedSource) {
-    const doutula = await fetchDoutulaPool(term);
-    if (doutula.length) pickedSource = { source: "doutula", items: doutula };
-  }
-  if (!pickedSource) return fallbackSticker(term);
-
-  const fresh = shuffle(pickedSource.items).filter((item) => item.url !== lastPicked);
-  const picked = fresh[0] ?? pickedSource.items[0]!;
-  lastPicked = picked.url;
+  const fresh = shuffle(picked.items).filter((item) => item.url !== lastPicked);
+  const chosen = fresh[0] ?? picked.items[0]!;
+  lastPicked = chosen.url;
   // 提前把图片拉进内存缓存，等浏览器来取时几乎瞬间返回
-  void ensureRemoteImage(picked.url);
+  void ensureRemoteImage(chosen.url);
   return {
-    image: encodeStickerImage(picked.url, term),
-    alt: picked.alt || term,
+    image: encodeStickerImage(chosen.url, term),
+    alt: chosen.alt || term,
     query: term,
-    source: pickedSource.source,
+    source: picked.source,
   };
+}
+
+/**
+ * 并发发起所有候选搜索（角色专属二创词 + 通用情绪词 + Giphy），
+ * 按顺序取第一个有结果的来源，整体耗时不超过单次请求超时。
+ */
+async function pickFromSources(
+  term: string,
+  personaId?: string,
+): Promise<{ source: "bing" | "giphy" | "doutula"; items: PoolItem[] } | null> {
+  const bingQueries = buildBingQueries(term, personaId);
+  const bingTasks = bingQueries.map((query) =>
+    fetchBingPool(query).then((items) => ({ source: "bing" as const, items })),
+  );
+  const giphyTask = fetchGiphyPool(term).then((items) => ({ source: "giphy" as const, items }));
+
+  const results = await Promise.all([...bingTasks, giphyTask]);
+  for (const result of results) {
+    if (result.items.length) return result;
+  }
+  const doutula = await fetchDoutulaPool(term);
+  return doutula.length ? { source: "doutula", items: doutula } : null;
 }
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;

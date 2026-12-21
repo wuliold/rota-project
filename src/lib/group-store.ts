@@ -1,11 +1,18 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { type AppId, type CustomApp, isBuiltinAppId, lookupApp } from "@/data/apps";
+import {
+  type AiMemory,
+  emptyMemory,
+  extractMemories,
+  mergeMemory,
+  sanitizeMemories,
+} from "@/lib/memory";
 import { cleanTopics, mergeTopics, topicsFromMessages, type TopicMemory } from "@/lib/topics";
 import { cleanAppearance, DEFAULT_APPEARANCE, type Appearance } from "@/lib/theme";
 
 export const DAILY_CAP = 24;
-export const MAX_CUSTOM_APPS = 6;
+export const MAX_CUSTOM_APPS = 24;
 export const MAX_PROMPTS = 8;
 export const DEFAULT_PROMPTS = [
   "今晚吃什么，你们各说各的",
@@ -14,7 +21,7 @@ export const DEFAULT_PROMPTS = [
   "谁更适合写周报",
 ];
 
-const DEFAULT_MEMBERS: AppId[] = ["doubao", "deepseek", "kimi"];
+const DEFAULT_MEMBERS: AppId[] = ["deepseek", "kimi", "claude"];
 
 export type ChatMessage =
   | { id: string; kind: "user"; text: string; at: number }
@@ -56,6 +63,8 @@ type Persisted = {
   customApps: CustomApp[];
   quickPrompts: string[];
   backgroundImage: string;
+  /** 每个 AI 的养成记忆，跨群共享 */
+  memories: Record<string, AiMemory>;
 };
 
 type GroupState = Persisted & {
@@ -86,6 +95,17 @@ type GroupState = Persisted & {
   newThread: () => void;
   switchThread: (id: string) => void;
   deleteThread: (id: string) => void;
+  /** 一轮对话结束后给群成员涨亲密度，并从用户消息里提取可长期记住的事 */
+  recordChat: (input: {
+    memberIds: string[];
+    responderIds: string[];
+    mentionIds: string[];
+    text: string;
+    threadId: string;
+    threadName: string;
+  }) => void;
+  removeMemory: (appId: string, memoryId: string) => void;
+  clearMemories: (appId: string) => void;
 };
 
 export function todayKey(now = new Date()): string {
@@ -130,11 +150,11 @@ function cleanCustomApps(raw: unknown): CustomApp[] {
       avatar?: unknown;
     };
     const id = typeof row.id === "string" && /^custom-[a-z0-9]{4,20}$/.test(row.id) ? row.id : "";
-    const name = typeof row.name === "string" ? row.name.trim().slice(0, 6) : "";
+    const name = typeof row.name === "string" ? row.name.trim().slice(0, 12) : "";
     if (!id || !name || out.some((app) => app.id === id || app.name === name)) continue;
     const mark = (typeof row.mark === "string" && row.mark.trim() ? row.mark.trim() : name).slice(0, 2);
-    const persona = typeof row.persona === "string" ? row.persona.trim().slice(0, 40) : "";
-    const voice = typeof row.voice === "string" ? row.voice.trim().slice(0, 60) : "";
+    const persona = typeof row.persona === "string" ? row.persona.trim().slice(0, 80) : "";
+    const voice = typeof row.voice === "string" ? row.voice.trim().slice(0, 120) : "";
     const avatar = cleanAvatar(row.avatar);
     out.push({ id, name, mark, persona, voice, avatar });
     if (out.length >= MAX_CUSTOM_APPS) break;
@@ -248,6 +268,7 @@ function initialPersisted(): Persisted {
     customApps: [],
     quickPrompts: DEFAULT_PROMPTS,
     backgroundImage: "",
+    memories: {},
   };
 }
 
@@ -308,7 +329,12 @@ function pickPersisted(raw: unknown): Persisted {
   const appearance = cleanAppearance(data.appearance);
   const quickPrompts = cleanPrompts(data.quickPrompts);
   const backgroundImage = cleanBackgroundImage(data.backgroundImage);
-  return { threads, activeId, autoReply, appearance, customApps, quickPrompts, backgroundImage };
+  const rawMemories = sanitizeMemories(data.memories);
+  const memories: Record<string, AiMemory> = {};
+  for (const [id, value] of Object.entries(rawMemories)) {
+    if (allowed(id)) memories[id] = value;
+  }
+  return { threads, activeId, autoReply, appearance, customApps, quickPrompts, backgroundImage, memories };
 }
 
 function updateActive(state: Persisted, updater: (thread: Thread) => Thread): Partial<Persisted> {
@@ -415,7 +441,7 @@ export const useGroup = create<GroupState>()(
         set((state) => ({ appearance: cleanAppearance({ ...state.appearance, ...patch }) })),
       addCustomApp: ({ name, mark, persona, voice, avatar }) =>
         set((state) => {
-          const cleanName = name.trim().slice(0, 6);
+          const cleanName = name.trim().slice(0, 12);
           if (!cleanName || state.customApps.length >= MAX_CUSTOM_APPS) return state;
           if (state.customApps.some((app) => app.name === cleanName)) return state;
           let id = `custom-${uid()}`;
@@ -424,8 +450,8 @@ export const useGroup = create<GroupState>()(
             id,
             name: cleanName,
             mark: (mark?.trim() || cleanName).slice(0, 2),
-            persona: (persona ?? "").trim().slice(0, 40),
-            voice: (voice ?? "").trim().slice(0, 60),
+            persona: (persona ?? "").trim().slice(0, 80),
+            voice: (voice ?? "").trim().slice(0, 120),
             avatar: cleanAvatar(avatar),
           };
           return { customApps: [...state.customApps, app] };
@@ -434,7 +460,7 @@ export const useGroup = create<GroupState>()(
         set((state) => {
           const target = state.customApps.find((app) => app.id === id);
           if (!target) return state;
-          const nextName = input.name !== undefined ? input.name.trim().slice(0, 6) : target.name;
+          const nextName = input.name !== undefined ? input.name.trim().slice(0, 12) : target.name;
           if (!nextName) return state;
           if (nextName !== target.name && state.customApps.some((app) => app.name === nextName)) {
             return state;
@@ -452,10 +478,10 @@ export const useGroup = create<GroupState>()(
                         : app.mark,
                     persona:
                       input.persona !== undefined
-                        ? input.persona.trim().slice(0, 40)
+                        ? input.persona.trim().slice(0, 80)
                         : app.persona,
                     voice:
-                      input.voice !== undefined ? input.voice.trim().slice(0, 60) : app.voice,
+                      input.voice !== undefined ? input.voice.trim().slice(0, 120) : app.voice,
                     avatar: input.avatar !== undefined ? cleanAvatar(input.avatar) : app.avatar,
                   },
             ),
@@ -517,6 +543,59 @@ export const useGroup = create<GroupState>()(
             : remaining[0]!.id;
           return { threads: remaining, activeId };
         }),
+      recordChat: ({ memberIds, responderIds, mentionIds, text, threadName }) =>
+        set((state) => {
+          const now = Date.now();
+          const drafts = text ? extractMemories(text) : [];
+          const ids = [...new Set(memberIds)];
+          if (!ids.length) return state;
+          const memories = { ...state.memories };
+          for (const id of ids) {
+            const prev = memories[id] ?? emptyMemory();
+            const isResponder = responderIds.includes(id);
+            const isMentioned = mentionIds.includes(id);
+            // 开口说话涨得多，被点名再多涨一点；旁听的也能混个脸熟
+            const gain = (isResponder ? 3 : 1) + (isMentioned ? 2 : 0);
+            let items = prev.memories;
+            if (drafts.length) {
+              const chance = isMentioned ? 0.9 : isResponder ? 0.75 : 0.45;
+              for (const draft of drafts) {
+                if (Math.random() <= chance) {
+                  items = mergeMemory(items, draft, { from: threadName, at: now });
+                }
+              }
+            }
+            memories[id] = {
+              exp: Math.min(99999, prev.exp + gain),
+              rounds: prev.rounds + 1,
+              lastChatAt: now,
+              memories: items,
+            };
+          }
+          return { memories };
+        }),
+      removeMemory: (appId, memoryId) =>
+        set((state) => {
+          const target = state.memories[appId];
+          if (!target) return state;
+          return {
+            memories: {
+              ...state.memories,
+              [appId]: {
+                ...target,
+                memories: target.memories.filter((item) => item.id !== memoryId),
+              },
+            },
+          };
+        }),
+      clearMemories: (appId) =>
+        set((state) => {
+          const target = state.memories[appId];
+          if (!target) return state;
+          return {
+            memories: { ...state.memories, [appId]: { ...target, memories: [] } },
+          };
+        }),
     }),
     {
       name: "jiqun-2",
@@ -534,6 +613,7 @@ export const useGroup = create<GroupState>()(
         customApps: state.customApps,
         quickPrompts: state.quickPrompts,
         backgroundImage: state.backgroundImage,
+        memories: state.memories,
       }),
       merge: (persisted, current) => ({
         ...current,

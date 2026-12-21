@@ -7,11 +7,12 @@ import { InstallButton } from "@/components/install-app";
 type SidebarProps = {
   onClose?: () => void;
   onOpenSettings: () => void;
+  onAddCustomApp: () => void;
   onPickTopic: (word: string) => void;
   onThreadChange?: () => void;
 };
 
-export function Sidebar({ onClose, onOpenSettings, onPickTopic, onThreadChange }: SidebarProps) {
+export function Sidebar({ onClose, onOpenSettings, onAddCustomApp, onPickTopic, onThreadChange }: SidebarProps) {
   const threads = useGroup((state) => state.threads);
   const activeId = useGroup((state) => state.activeId);
   const thread = useActiveThread();
@@ -243,10 +244,35 @@ export function Sidebar({ onClose, onOpenSettings, onPickTopic, onThreadChange }
                   </li>
                 );
               })}
+              {/* 自由加 AI：不限制内置名单，自己起名、写人设、传设定图 */}
+              <li className="flex min-w-0 flex-col items-center gap-1 text-center">
+                <button
+                  type="button"
+                  className="app-icon grid h-14 w-14 place-items-center overflow-hidden font-display text-xl"
+                  aria-label="自由加一个 AI"
+                  onClick={() => {
+                    onAddCustomApp();
+                    onClose?.();
+                  }}
+                >
+                  <Plus className="size-5 text-amber" aria-hidden />
+                </button>
+                <span className="w-full truncate text-xs text-paper">自由加 AI</span>
+                <button
+                  type="button"
+                  className="btn-accent h-10 w-full rounded-full px-2 text-xs"
+                  onClick={() => {
+                    onAddCustomApp();
+                    onClose?.();
+                  }}
+                >
+                  + 自定义
+                </button>
+              </li>
             </ul>
           </div>
           <p className="mt-3 px-1 text-[11px] text-pretty text-muted">
-            回复模仿这些 App 的口气，由 Rota 生成，不是官方账号在线。
+            回复模仿这些 App 的口气，由 Rota 生成，不是官方账号在线。想加谁就点「自由加 AI」。
           </p>
         </section>
       </div>
