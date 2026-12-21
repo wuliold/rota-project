@@ -6,7 +6,7 @@ export const RELEASE = {
   versionCode: 10,
   versionName: "1.3.1",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.8",
+  webVersion: "2026.12.21.9",
   url: "/download/rota-1.3.1.apk",
   notes: "版本检测升级：支持内容更新提醒 · 表情包换新图源 · 话题可删除 · 群聊内容隔离",
 } as const;
