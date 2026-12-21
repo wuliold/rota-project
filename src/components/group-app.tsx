@@ -106,7 +106,8 @@ export function GroupApp() {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(groupName);
   const [dropHot, setDropHot] = useState(false);
-  const [freeChat, setFreeChat] = useState(false);
+  // 自由聊默认常开：进群即自己接话、自己开话题，切群也不打断
+  const [freeChat, setFreeChat] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
@@ -149,7 +150,7 @@ export function GroupApp() {
   }
 
   function resetTransient() {
-    setFreeChat(false);
+    // 自由聊保持常开，切群时不打断
     setPicked([]);
     setEditing(false);
     setMentionOpen(false);
