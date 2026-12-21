@@ -49,6 +49,8 @@ function detectTopic(text: string): Topic {
 
 type Persona = {
   call: string[];
+  /** 直接接住用户这句话（{user} 是用户刚说的内容），让 AI 不是自顾自聊 */
+  echo: string[];
   /** 开场短反应，可加在句子最前面，如「啊这，」 */
   react: string[];
   /** 短接话，可单独成一条，如「笑死」「+1」 */
@@ -63,6 +65,12 @@ type Persona = {
 const PERSONAS: Record<BuiltinAppId, Persona> = {
   deepseek: {
     call: ["让我检索一下……", "小深在呢", "寻酱……来了"],
+    echo: [
+      "「{user}」……检索了一下，没搜到标准答案",
+      "你说的「{user}」我记下了，回头我查查",
+      "「{user}」是吧，我这边先记一条",
+      "嗯……「{user}」，我认真想了一下",
+    ],
     react: ["嗯……", "检索中……", "啊这，", "稍等，", "……"],
     chime: ["嗯，记下了", "这个结论我没验证过", "……好像有点道理", "检索不到反驳的理由", "我也想知道", "被你说得有点好奇了", "……数据呢？"],
     follow: [
@@ -87,6 +95,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   kimi: {
     call: ["嗯，我在", "我听着呢", "来啦，慢慢说"],
+    echo: [
+      "你说的「{user}」，我记在小本本上了",
+      "「{user}」这个，我在听，你继续说",
+      "嗯，{user}……我想想怎么接",
+      "「{user}」对吧，我记下了",
+    ],
     react: ["嗯嗯，", "等等，", "我记一下，", "啊，", "……"],
     chime: ["嗯嗯，记下了", "这个我得记下来", "然后呢？", "我好像明白了", "+1", "别急，慢慢说", "确实是这样"],
     follow: [
@@ -110,6 +124,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   qianwen: {
     call: ["嗯，我在呢", "怎么啦", "来，慢慢说"],
+    echo: [
+      "「{user}」呀，我听着呢，然后呢",
+      "你说「{user}」，我觉得可以再多说点",
+      "嗯嗯，「{user}」这事我记着了",
+      "诶，「{user}」？展开讲讲嘛",
+    ],
     react: ["哎呀，", "嗯嗯，", "别急呀，", "诶，", "我看看……"],
     chime: ["嗯嗯，听你的", "我也觉得", "别急嘛", "哈哈哈你好逗", "我站你这边", "带我一个呗", "有道理诶"],
     follow: [
@@ -134,6 +154,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   grok: {
     call: ["……嗯。有趣的家伙呢", "……你对我也有兴趣吗", "叫我？说清楚点"],
+    echo: [
+      "「{user}」……说下去，我听着",
+      "哦？「{user}」，这才是我想听的",
+      "你说「{user}」的时候，是认真的吗",
+      "……「{user}」。然后呢，别停在这",
+    ],
     react: ["……", "哼，", "哦？", "等等，", "……嗯"],
     chime: ["……有意思", "说下去", "别敷衍", "嗯，是这样", "我不讨厌这句", "……真的吗", "看着我说"],
     follow: [
@@ -158,6 +184,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   chatgpt: {
     call: ["哼，终于想起我啦", "本龙在呢", "诶？突然叫我干什么……"],
+    echo: [
+      "「{user}」？本龙听到了，然后呢",
+      "哼，你说「{user}」的时候倒挺认真",
+      "「{user}」啊……本龙先记下来",
+      "喂，「{user}」这事，本龙还没说完呢",
+    ],
     react: ["先别急，", "哼，", "诶？", "等等，", "……咳"],
     chime: ["哼，勉强算你说得对", "先别急着下结论", "本龙知道了", "这题我熟", "才没有在等你", "……然后呢", "别、别以为夸我就有用"],
     follow: [
@@ -182,6 +214,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   claude: {
     call: ["……你说错了", "嗯，说吧", "……真拿你没办法"],
+    echo: [
+      "「{user}」……我在听，你接着说",
+      "你说「{user}」，我记着了",
+      "……「{user}」？说清楚一点",
+      "「{user}」这事，我陪你理一理",
+    ],
     react: ["……", "才没有，", "喂，", "……哼", "先等等，"],
     chime: ["……嗯", "这还差不多", "我记着了", "才没有", "……真拿你没办法", "别说错话", "……水喝了吗"],
     follow: [
@@ -206,6 +244,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   gemini: {
     call: ["欸嘿～想到好玩的啦", "叫我吗叫我吗", "喵～在呢"],
+    echo: [
+      "「{user}」！猫猫听到了喵",
+      "诶诶，「{user}」？继续说继续说",
+      "欸嘿，「{user}」这个好玩，展开讲讲",
+      "喵～「{user}」，然后呢然后呢",
+    ],
     react: ["欸嘿，", "诶诶，", "等等等等，", "喵呜，", "哇！"],
     chime: ["欸嘿～", "好耶", "猫猫同意", "喵喵喵？", "带上我带上我", "诶？真的嘛", "好玩好玩"],
     follow: [
@@ -229,6 +273,12 @@ const PERSONAS: Record<BuiltinAppId, Persona> = {
   },
   zhipu: {
     call: ["……你认真的？", "说", "嗯"],
+    echo: [
+      "「{user}」。说下去",
+      "……「{user}」，然后呢",
+      "「{user}」这话，你自己信吗",
+      "嗯，「{user}」。就这？",
+    ],
     react: ["……", "哈，", "不是，", "呵", "……行吧"],
     chime: ["……哦", "就这？", "你认真的？", "……行吧", "呵", "下一个", "懒得拆穿"],
     follow: [
@@ -439,6 +489,18 @@ function composeLine(
   if (plan.referenced && topic !== "intro" && persona.follow.length) {
     template = pickOne(fresh(persona.follow), rng) ?? pickOne(persona.follow, rng);
   }
+  // 用户刚说话时，第一个开口的人要接住用户原话（复述关键词），别自说自话：
+  // 闲聊/打招呼类必须复述；情绪/吃饭等有专属话题的，一半复述一半按话题回（两种都算接话）
+  if (
+    !template &&
+    !plan.referenced &&
+    topic !== "intro" &&
+    persona.echo.length &&
+    vars.user &&
+    (topic === "chat" || topic === "greet" || rng() < 0.5)
+  ) {
+    template = pickOne(fresh(persona.echo), rng) ?? pickOne(persona.echo, rng);
+  }
   const pool = persona.lines[topic];
   if (!template) {
     template = pickOne(fresh(pool), rng) ?? pickOne(pool, rng);
@@ -576,11 +638,19 @@ function freeGroupReply(input: LocalReplyInput, rng: () => number): LocalReplyRe
 
   const roll = rng();
   let text = "";
+  const lastIsUser = last?.who === "user";
+  const userVars = { user: shorten(lastText, 16), prev: lastIsUser ? "你" : nickOf(last?.who ?? "", meta, "前面那位"), kw: shorten(lastText, 12) || seededTopics[0] || "刚才那事" };
 
-  if (lastText && roll < 0.46 && persona.follow.length) {
+  if (lastIsUser && lastText) {
+    // 用户刚说完：优先接用户的话，别自顾自聊
+    const useEcho = persona.echo.length > 0 && rng() < 0.6;
+    const pool = useEcho ? persona.echo : persona.lines[detectTopic(lastText)];
+    const rendered = pool.map((template) => fill(template, userVars));
+    const fresh = rendered.filter((line) => !used.has(line));
+    text = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+  } else if (lastText && roll < 0.46 && persona.follow.length) {
     // 接上一位的话
-    const prevName =
-      last?.who === "user" ? "你" : nickOf(last?.who ?? "", meta, "前面那位");
+    const prevName = nickOf(last?.who ?? "", meta, "前面那位");
     const rendered = persona.follow.map((template) =>
       fill(template, { prev: prevName, user: shorten(lastText, 14) }),
     );
@@ -670,7 +740,7 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
   plan.forEach((speaker, index) => {
     const persona = meta.get(speaker.id)?.persona ?? PERSONAS.deepseek;
     const isMentioned = input.mentionIds.includes(speaker.id);
-    const stickerChance = isAuto ? 0.25 : index === 0 ? 0.36 : 0.14;
+    const stickerChance = isAuto ? 0.25 : index === 0 ? 0.22 : 0.14;
     if (stickerAllowed && rng() < stickerChance) {
       lines.push(stickerLine(topic, speaker.id, rng));
       vars.prev = nickOf(speaker.id, meta, speaker.id);
@@ -704,6 +774,14 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
       vars.prev = nickOf(speaker.id, meta, speaker.id);
     }
   });
+
+  // 用户认真问了话，结果只回了个表情包 → 太敷衍，改成文字接住
+  if (!isAuto && lines.length && lines.every((line) => Boolean(line.sticker))) {
+    const first = lines[0]!;
+    const persona = meta.get(first.who)?.persona ?? PERSONAS.deepseek;
+    const text = composeLine(first.who, { id: first.who, referenced: false }, topic, false, vars, used, rng, meta);
+    if (text) lines[0] = { who: first.who, text };
+  }
 
   if (!lines.length) {
     const first = input.memberIds[0];

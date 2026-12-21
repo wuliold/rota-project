@@ -6,9 +6,9 @@ export const RELEASE = {
   versionCode: 13,
   versionName: "1.3.4",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.19",
+  webVersion: "2026.12.21.20",
   url: "/download/rota-1.3.4.apk",
-  notes: "表情包重做：每个 AI 有专属表情包（贴合人设、本地加载、秒开）· 重编安装包修复打不开",
+  notes: "顶栏精简不挤了（群资料/设置/导出收进「更多」）· 群友更会接你的话，不再自顾自聊",
 } as const;
 
 export type ReleaseInfo = typeof RELEASE;
@@ -22,6 +22,18 @@ export type Announcement = {
 };
 
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    version: "1.3.6",
+    date: "2026-12-21",
+    title: "顶栏瘦身 + 群友会理你了",
+    items: [
+      "手机顶栏不再挤成一排：群资料、设置、导出收进右上角「更多」菜单，只留 侧边栏 / 群名 / 自由聊 / 更多 四个位置",
+      "顶栏高度降了一截，群名和「几个 App 在群」合并到一行小字，聊天区多出一点空间",
+      "群友现在会接你的话了：你发一句，它们会先回应你说的内容再聊自己的，不再各聊各的",
+      "你说话后的十几秒里，自由聊会先停一停，留出大家回你的时间",
+      "不会再只甩一个表情包敷衍你：认真问你的时候会先回文字，再配表情",
+    ],
+  },
   {
     version: "1.3.5",
     date: "2026-12-21",

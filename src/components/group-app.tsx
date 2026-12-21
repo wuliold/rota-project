@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AtSign, Download, ImagePlus, Info, Menu, Play, Send, Settings, Square, X } from "lucide-react";
+import { AtSign, Download, ImagePlus, Info, Menu, MoreHorizontal, Play, Send, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lookupApp, type AppId, type CustomApp } from "@/data/apps";
 import { type ReplyLine, type ReplyResult } from "@/lib/group-reply";
@@ -188,6 +188,7 @@ export function GroupApp() {
   // 自由聊默认常开：进群即自己接话、自己开话题，切群也不打断
   const [freeChat, setFreeChat] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
   const [accountOpen, setAccountOpen] = useState(false);
@@ -203,6 +204,8 @@ export function GroupApp() {
   const endRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const autoCountRef = useRef(0);
+  /** 用户刚说过话的时间：这段时间内先让群友回用户，不急着自由聊 */
+  const lastUserAtRef = useRef(0);
 
   useEffect(() => {
     void useGroup.persist.rehydrate();
@@ -245,6 +248,7 @@ export function GroupApp() {
     setPicked([]);
     setEditing(false);
     setMentionOpen(false);
+    setMoreOpen(false);
     setDraft("");
   }
 
@@ -455,6 +459,7 @@ export function GroupApp() {
 
     push({ kind: "user", text: shown });
     rememberTopics(extractKeywords(shown));
+    lastUserAtRef.current = Date.now();
     autoCountRef.current = 0;
     setDraft("");
     setPicked([]);
@@ -578,6 +583,10 @@ export function GroupApp() {
     const state = useGroup.getState();
     const active = state.threads.find((item) => item.id === state.activeId);
     if (!active || !active.memberIds.length) return;
+    // 用户刚说完话：先等群友回完、给用户留出接话的空档，别自顾自接着聊
+    const lastMessage = active.messages[active.messages.length - 1];
+    if (lastMessage?.kind === "user") return;
+    if (Date.now() - lastUserAtRef.current < 20000) return;
     const threadId = active.id;
     setBusyThreadId(threadId);
     setTypingFor(threadId, "有人在打字");
@@ -664,6 +673,7 @@ export function GroupApp() {
   useEffect(() => {
     if (!ready || !autoReply || freeChat || pending || blocked || !members.length || !talked) return;
     if (autoCountRef.current >= 2) return;
+    if (Date.now() - lastUserAtRef.current < 20000) return;
     const last = messages[messages.length - 1];
     if (!last || (last.kind !== "ai" && last.kind !== "sticker")) return;
     const timer = window.setTimeout(
@@ -746,20 +756,23 @@ export function GroupApp() {
             <p className="rounded-full bg-amber px-5 py-3 text-amber-ink">松手，拉进群</p>
           </div>
         )}
-        <header className="flex h-16 items-center gap-2 border-b border-white/10 bg-ink/25 px-3 backdrop-blur-md md:px-4">
+        <header className="relative flex h-14 items-center gap-2 border-b border-white/10 bg-ink/25 px-3 backdrop-blur-md md:h-16 md:px-4">
           <button
             type="button"
             aria-label="打开侧边栏"
             onClick={() => setMenuOpen(true)}
-            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper md:hidden"
+            className="glass-soft grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/10 text-paper md:hidden"
           >
             <Menu className="size-5" aria-hidden />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="font-display text-xs tracking-[0.22em] text-amber">Rota</p>
+            <p className="flex items-center gap-1.5 font-display text-[11px] leading-none tracking-[0.2em] text-amber">
+              Rota
+              <span className="tracking-normal text-muted">· {members.length} 个 App</span>
+            </p>
             {editing ? (
               <input
-                className="h-8 w-full bg-transparent font-display text-lg text-paper outline-none"
+                className="mt-0.5 h-7 w-full bg-transparent font-display text-base text-paper outline-none md:text-lg"
                 value={title}
                 maxLength={16}
                 aria-label="群名"
@@ -774,13 +787,12 @@ export function GroupApp() {
             ) : (
               <button
                 type="button"
-                className="block max-w-full truncate font-display text-lg"
+                className="mt-0.5 block max-w-full truncate font-display text-base leading-tight md:text-lg"
                 onClick={() => setEditing(true)}
               >
                 {groupName}
               </button>
             )}
-            <p className="text-xs text-muted">{members.length} 个 App 在群</p>
           </div>
           <button
             type="button"
@@ -788,7 +800,7 @@ export function GroupApp() {
             aria-label={freeChat ? "停止自由聊" : "自由聊"}
             onClick={() => setFreeChat((value) => !value)}
             disabled={!members.length}
-            className={`flex h-11 shrink-0 items-center gap-1 rounded-full px-3 text-sm transition disabled:opacity-40 ${
+            className={`flex h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs transition disabled:opacity-40 md:h-11 md:px-3 md:text-sm ${
               freeChat ? "btn-accent live-pulse" : "glass-soft border border-white/15 text-paper"
             }`}
           >
@@ -801,31 +813,97 @@ export function GroupApp() {
           </button>
           <button
             type="button"
-            aria-label="群资料"
-            onClick={() => setGroupInfoOpen(true)}
-            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+            aria-label="更多"
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+            onClick={() => setMoreOpen((value) => !value)}
+            className={`glass-soft grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/10 text-paper md:hidden ${
+              moreOpen ? "border-amber/60 text-amber" : ""
+            }`}
           >
-            <Info className="size-4" aria-hidden />
+            <MoreHorizontal className="size-4" aria-hidden />
           </button>
-          <button
-            type="button"
-            aria-label="设置"
-            onClick={() => {
-              setSettingsTab("look");
-              setSettingsOpen(true);
-            }}
-            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
-          >
-            <Settings className="size-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label="导出聊天记录"
-            onClick={exportChat}
-            className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
-          >
-            <Download className="size-4" aria-hidden />
-          </button>
+          <div className="hidden items-center gap-2 md:flex">
+            <button
+              type="button"
+              aria-label="群资料"
+              onClick={() => setGroupInfoOpen(true)}
+              className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+            >
+              <Info className="size-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="设置"
+              onClick={() => {
+                setSettingsTab("look");
+                setSettingsOpen(true);
+              }}
+              className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+            >
+              <Settings className="size-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="导出聊天记录"
+              onClick={exportChat}
+              className="glass-soft grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/10 text-paper"
+            >
+              <Download className="size-4" aria-hidden />
+            </button>
+          </div>
+          {moreOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="收起菜单"
+                className="fixed inset-0 z-30 cursor-default md:hidden"
+                onClick={() => setMoreOpen(false)}
+              />
+              <div
+                role="menu"
+                className="glass-strong absolute top-[calc(100%+6px)] right-3 z-40 w-44 overflow-hidden rounded-2xl border border-white/10 p-1 text-sm text-paper shadow-2xl md:hidden"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setGroupInfoOpen(true);
+                  }}
+                >
+                  <Info className="size-4 text-amber" aria-hidden />
+                  群资料
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setSettingsTab("look");
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <Settings className="size-4 text-amber" aria-hidden />
+                  设置
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    exportChat();
+                  }}
+                >
+                  <Download className="size-4 text-amber" aria-hidden />
+                  导出聊天记录
+                </button>
+              </div>
+            </>
+          )}
         </header>
 
         <UpdateBanner />
