@@ -12,6 +12,8 @@ import { AppBackdrop } from "@/components/app-backdrop";
 import { UpdateBanner } from "@/components/update-banner";
 import { Sidebar } from "@/components/sidebar";
 import { SettingsDialog, type SettingsTabId } from "@/components/settings-dialog";
+import { AccountDialog } from "@/components/account-dialog";
+import { useAccount } from "@/lib/account-store";
 
 const NO_MEMBERS: AppId[] = [];
 const NO_PROMPTS: string[] = [];
@@ -108,6 +110,9 @@ export function GroupApp() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountStatus = useAccount((state) => state.status);
+  const accountCallName = useAccount((state) => state.profile.callName);
   const [mentionOpen, setMentionOpen] = useState(false);
 
   const dragDepth = useRef(0);
@@ -253,7 +258,7 @@ export function GroupApp() {
         topics: (fresh?.topics ?? []).map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
         memoryByApp: memoryPayload(active.memberIds, state.memories),
-        nickname: nicknameFrom(state.memories),
+        nickname: nicknameFrom(state.memories) || useAccount.getState().profile.callName,
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) {
@@ -282,6 +287,7 @@ export function GroupApp() {
         threadId,
         threadName: active.name,
       });
+      useAccount.getState().scheduleMemorySync();
       markRound(day);
     } catch {
       if (useGroup.getState().activeId === threadId) {
@@ -315,7 +321,7 @@ export function GroupApp() {
         topics: active.topics.map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
         memoryByApp: memoryPayload(active.memberIds, state.memories),
-        nickname: nicknameFrom(state.memories),
+        nickname: nicknameFrom(state.memories) || useAccount.getState().profile.callName,
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) return;
@@ -338,6 +344,7 @@ export function GroupApp() {
         threadId,
         threadName: active.name,
       });
+      useAccount.getState().scheduleMemorySync();
       markRound(day);
       autoCountRef.current += 1;
     } catch {
@@ -368,7 +375,7 @@ export function GroupApp() {
         topics: active.topics.map((topic) => topic.word),
         apps: appsPayload(active.memberIds, state.customApps),
         memoryByApp: memoryPayload(active.memberIds, state.memories),
-        nickname: nicknameFrom(state.memories),
+        nickname: nicknameFrom(state.memories) || useAccount.getState().profile.callName,
       });
       if (useGroup.getState().activeId !== threadId) return;
       if (!result.ok) return;
@@ -391,6 +398,7 @@ export function GroupApp() {
         threadId,
         threadName: active.name,
       });
+      useAccount.getState().scheduleMemorySync();
     } catch {
       // 自由聊失败就安静跳过
     } finally {
@@ -429,6 +437,10 @@ export function GroupApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [freeChat, ready, pending, members.length, messages.length, draft]);
 
+  useEffect(() => {
+    void useAccount.getState().init();
+  }, []);
+
   return (
     <div className="relative flex h-dvh overflow-hidden bg-ink text-paper">
       <AppBackdrop image={backgroundImage} />
@@ -438,6 +450,7 @@ export function GroupApp() {
             setSettingsTab("look");
             setSettingsOpen(true);
           }}
+          onOpenAccount={() => setAccountOpen(true)}
           onAddCustomApp={() => {
             setSettingsTab("persona");
             setSettingsOpen(true);
@@ -775,6 +788,10 @@ export function GroupApp() {
                 setSettingsTab("look");
                 setSettingsOpen(true);
               }}
+              onOpenAccount={() => {
+                setMenuOpen(false);
+                setAccountOpen(true);
+              }}
               onAddCustomApp={() => {
                 setMenuOpen(false);
                 setSettingsTab("persona");
@@ -788,6 +805,7 @@ export function GroupApp() {
       </Dialog.Root>
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initialTab={settingsTab} />
+      <AccountDialog open={accountOpen} onOpenChange={setAccountOpen} />
     </div>
   );
 }

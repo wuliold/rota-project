@@ -2,17 +2,21 @@ import { Plus, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { allApps, type AppId } from "@/data/apps";
 import { useActiveThread, useGroup } from "@/lib/group-store";
+import { useAccount } from "@/lib/account-store";
 import { InstallButton } from "@/components/install-app";
 
 type SidebarProps = {
   onClose?: () => void;
   onOpenSettings: () => void;
+  onOpenAccount: () => void;
   onAddCustomApp: () => void;
   onPickTopic: (word: string) => void;
   onThreadChange?: () => void;
 };
 
-export function Sidebar({ onClose, onOpenSettings, onAddCustomApp, onPickTopic, onThreadChange }: SidebarProps) {
+export function Sidebar({ onClose, onOpenSettings, onOpenAccount, onAddCustomApp, onPickTopic, onThreadChange }: SidebarProps) {
+  const accountStatus = useAccount((state) => state.status);
+  const accountProfile = useAccount((state) => state.profile);
   const threads = useGroup((state) => state.threads);
   const activeId = useGroup((state) => state.activeId);
   const thread = useActiveThread();
@@ -278,6 +282,27 @@ export function Sidebar({ onClose, onOpenSettings, onAddCustomApp, onPickTopic, 
       </div>
 
       <div className="border-t border-white/10 px-4 pt-3 pb-4">
+        <button
+          type="button"
+          onClick={onOpenAccount}
+          className="glass-soft mb-2 flex h-11 w-full items-center gap-2.5 rounded-2xl px-3 text-left text-xs text-paper"
+        >
+          <span className="app-icon grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full font-display text-xs">
+            {accountStatus === "signed_in"
+              ? accountProfile.avatar || accountProfile.nickname.slice(0, 1) || "我"
+              : "登"}
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            {accountStatus === "signed_in"
+              ? accountProfile.nickname || "已登录 · 编辑资料"
+              : accountStatus === "loading"
+                ? "账号加载中…"
+                : "手机号登录 · 保存资料与记忆"}
+          </span>
+          <span className="shrink-0 text-[11px] text-muted">
+            {accountStatus === "signed_in" ? "已登录" : "去登录"}
+          </span>
+        </button>
         <div className="flex items-center gap-2">
           <button
             type="button"

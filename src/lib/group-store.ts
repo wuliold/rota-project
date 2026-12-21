@@ -106,6 +106,8 @@ type GroupState = Persisted & {
   }) => void;
   removeMemory: (appId: string, memoryId: string) => void;
   clearMemories: (appId: string) => void;
+  /** 登录后把云端记忆库合并进本地（取等级高的一份 + 合并条目） */
+  mergeCloudMemories: (raw: unknown) => void;
 };
 
 export function todayKey(now = new Date()): string {
@@ -595,6 +597,29 @@ export const useGroup = create<GroupState>()(
           return {
             memories: { ...state.memories, [appId]: { ...target, memories: [] } },
           };
+        }),
+      mergeCloudMemories: (raw) =>
+        set((state) => {
+          const remote = sanitizeMemories(raw);
+          const merged: Record<string, AiMemory> = { ...state.memories };
+          for (const [id, remoteMem] of Object.entries(remote)) {
+            const local = merged[id];
+            if (!local) {
+              merged[id] = remoteMem;
+              continue;
+            }
+            let items = [...local.memories];
+            for (const item of remoteMem.memories) {
+              items = mergeMemory(items, { text: item.text, kind: item.kind }, { from: item.from, at: item.at });
+            }
+            merged[id] = {
+              exp: Math.max(local.exp, remoteMem.exp),
+              rounds: Math.max(local.rounds, remoteMem.rounds),
+              lastChatAt: Math.max(local.lastChatAt, remoteMem.lastChatAt),
+              memories: items,
+            };
+          }
+          return { memories: merged };
         }),
     }),
     {
