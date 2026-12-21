@@ -15,7 +15,14 @@ import { Sidebar } from "@/components/sidebar";
 import { SettingsDialog, type SettingsTabId } from "@/components/settings-dialog";
 import { AccountDialog } from "@/components/account-dialog";
 import { GroupInfoDialog } from "@/components/group-info-dialog";
+import { AnnouncementDialog, shouldShowAnnouncement } from "@/components/announcement-dialog";
 import { useAccount } from "@/lib/account-store";
+import {
+  matchApiCommand,
+  renderTemplate,
+  useCustomApis,
+  type CustomApi,
+} from "@/lib/custom-apis";
 
 const NO_MEMBERS: AppId[] = [];
 const NO_PROMPTS: string[] = [];
@@ -42,6 +49,48 @@ function postChat(body: unknown): Promise<ReplyResult> {
     xhr.ontimeout = () => reject(new Error("timeout"));
     xhr.send(JSON.stringify(body));
   });
+}
+
+function externalUrl(): string {
+  const prefix = previewPathPrefix(window.location.hostname, window.location.pathname);
+  return `${prefix ?? ""}/api/external`;
+}
+
+/** 解析「Key: Value」多行文本为请求头对象 */
+function parseHeaders(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split("\n")) {
+    const index = line.indexOf(":");
+    if (index <= 0) continue;
+    const key = line.slice(0, index).trim();
+    const value = line.slice(index + 1).trim();
+    if (key && value) out[key] = value;
+  }
+  return out;
+}
+
+/** 调用用户在设置里配的外接接口 */
+async function callApi(
+  api: CustomApi,
+  input: string,
+  args: string[],
+): Promise<{ ok: boolean; text?: string; error?: string }> {
+  try {
+    const response = await fetch(externalUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: renderTemplate(api.url, encodeURIComponent(input), args.map(encodeURIComponent)),
+        method: api.method,
+        headers: parseHeaders(renderTemplate(api.headers, input, args)),
+        body: api.body ? renderTemplate(api.body, input, args) : undefined,
+        resultPath: api.resultPath,
+      }),
+    });
+    return (await response.json()) as { ok: boolean; text?: string; error?: string };
+  } catch {
+    return { ok: false, error: "接口没连上，检查一下网络" };
+  }
 }
 
 function clock(at: number): string {
@@ -123,6 +172,7 @@ export function GroupApp() {
   const quickPrompts = useGroup((state) => state.quickPrompts);
   const appearance = useGroup((state) => state.appearance);
   const backgroundImage = useGroup((state) => state.backgroundImage);
+  const customApis = useCustomApis((state) => state.apis);
 
   const [ready, setReady] = useState(false);
   const [draft, setDraft] = useState("");
@@ -142,6 +192,7 @@ export function GroupApp() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("look");
   const [accountOpen, setAccountOpen] = useState(false);
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [visionBusy, setVisionBusy] = useState(false);
   const visionInputRef = useRef<HTMLInputElement>(null);
   const accountStatus = useAccount((state) => state.status);
@@ -156,6 +207,14 @@ export function GroupApp() {
   useEffect(() => {
     void useGroup.persist.rehydrate();
     setReady(true);
+    // 新版本首次打开时自动弹一次更新公告
+    try {
+      if (shouldShowAnnouncement()) {
+        window.setTimeout(() => setAnnouncementOpen(true), 600);
+      }
+    } catch {
+      // localStorage 不可用时跳过自动弹窗
+    }
   }, []);
 
   useEffect(() => {
@@ -339,6 +398,32 @@ export function GroupApp() {
   async function send(next?: string) {
     const raw = (next ?? draft).trim();
     if (!raw || pending) return;
+
+    // 外接接口：/接口名 参数 → 调用后把结果发到群里
+    const apiCommand = matchApiCommand(raw, customApis);
+    if (apiCommand) {
+      setDraft("");
+      push({ kind: "user", text: raw });
+      const targetThreadId = useGroup.getState().activeId;
+      setBusyThreadId(targetThreadId);
+      setTypingFor(targetThreadId, `${apiCommand.api.name} 正在调用接口`);
+      try {
+        const result = await callApi(apiCommand.api, apiCommand.input, apiCommand.args);
+        if (useGroup.getState().activeId !== targetThreadId) return;
+        if (result.ok) {
+          push({ kind: "system", text: `【${apiCommand.api.name}】${result.text}` });
+        } else {
+          push({ kind: "system", text: `【${apiCommand.api.name}】调用失败：${result.error ?? "未知错误"}` });
+        }
+      } finally {
+        if (useGroup.getState().activeId === targetThreadId) {
+          setBusyThreadId((prev) => (prev === targetThreadId ? null : prev));
+          setTypingFor(targetThreadId, null);
+        }
+      }
+      return;
+    }
+
     const state = useGroup.getState();
     const active = state.threads.find((item) => item.id === state.activeId);
     if (!active) return;
@@ -1011,7 +1096,7 @@ export function GroupApp() {
                 value={draft}
                 maxLength={400}
                 enterKeyHint="send"
-                placeholder={members.length ? "跟群里说一句，或点 @ 点名" : "先从侧边栏把 App 拉进群"}
+                placeholder={members.length ? "跟群里说一句，@ 点名，或 /接口名 调接口" : "先从侧边栏把 App 拉进群"}
                 className="max-h-32 min-h-11 w-full resize-none rounded-3xl border border-white/10 bg-white/6 px-4 py-3 text-base leading-normal text-paper outline-none backdrop-blur-md"
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -1065,9 +1150,18 @@ export function GroupApp() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initialTab={settingsTab} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        initialTab={settingsTab}
+        onOpenAnnouncement={() => {
+          setSettingsOpen(false);
+          setAnnouncementOpen(true);
+        }}
+      />
       <AccountDialog open={accountOpen} onOpenChange={setAccountOpen} />
       <GroupInfoDialog open={groupInfoOpen} onOpenChange={setGroupInfoOpen} />
+      <AnnouncementDialog open={announcementOpen} onOpenChange={setAnnouncementOpen} />
     </div>
   );
 }

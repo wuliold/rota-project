@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiExternalRouteImport } from './routes/api/external'
 import { Route as ApiStickerRouteImport } from './routes/api/sticker'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiVisionRouteImport } from './routes/api/vision'
@@ -23,6 +24,11 @@ const IndexRoute = IndexRouteImport.update({
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiExternalRoute = ApiExternalRouteImport.update({
+  id: '/api/external',
+  path: '/api/external',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiStickerRoute = ApiStickerRouteImport.update({
@@ -44,6 +50,7 @@ const ApiVisionRoute = ApiVisionRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/external': typeof ApiExternalRoute
   '/api/sticker': typeof ApiStickerRoute
   '/api/version': typeof ApiVersionRoute
   '/api/vision': typeof ApiVisionRoute
@@ -51,6 +58,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/external': typeof ApiExternalRoute
   '/api/sticker': typeof ApiStickerRoute
   '/api/version': typeof ApiVersionRoute
   '/api/vision': typeof ApiVisionRoute
@@ -59,19 +67,33 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/external': typeof ApiExternalRoute
   '/api/sticker': typeof ApiStickerRoute
   '/api/version': typeof ApiVersionRoute
   '/api/vision': typeof ApiVisionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/chat' | '/api/sticker' | '/api/version' | '/api/vision'
+  fullPaths:
+    | '/'
+    | '/api/chat'
+    | '/api/external'
+    | '/api/sticker'
+    | '/api/version'
+    | '/api/vision'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/chat' | '/api/sticker' | '/api/version' | '/api/vision'
+  to:
+    | '/'
+    | '/api/chat'
+    | '/api/external'
+    | '/api/sticker'
+    | '/api/version'
+    | '/api/vision'
   id:
     | '__root__'
     | '/'
     | '/api/chat'
+    | '/api/external'
     | '/api/sticker'
     | '/api/version'
     | '/api/vision'
@@ -80,6 +102,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiExternalRoute: typeof ApiExternalRoute
   ApiStickerRoute: typeof ApiStickerRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiVisionRoute: typeof ApiVisionRoute
@@ -99,6 +122,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat'
       fullPath: '/api/chat'
       preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/external': {
+      id: '/api/external'
+      path: '/api/external'
+      fullPath: '/api/external'
+      preLoaderRoute: typeof ApiExternalRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/sticker': {
@@ -128,6 +158,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiExternalRoute: ApiExternalRoute,
   ApiStickerRoute: ApiStickerRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiVisionRoute: ApiVisionRoute,

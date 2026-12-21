@@ -5,3 +5,7 @@ dist/
 *.log
 .env*
 .DS_Store
+# APK 签名私钥：本地保留，不进开源仓库
+*.p12
+*.jks
+*.keystore

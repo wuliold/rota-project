@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "1.3.2",
-  "webVersion": "2026.12.21.16",
-  "url": "/download/rota-1.3.2.apk",
-  "notes": "新增自定义群资料（头像/公告/群号/置顶/免打扰/群昵称）+ 识图发表情包：看图说话自动配梗图"
+  "versionCode": 12,
+  "versionName": "1.3.3",
+  "webVersion": "2026.12.21.17",
+  "url": "/download/rota-1.3.3.apk",
+  "notes": "新增外接接口（/接口名 调任意 API）· 更新公告 · 修复安装包闪退"
 }

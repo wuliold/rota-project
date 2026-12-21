@@ -1,7 +1,7 @@
 # Rota（拉个群）— AI 群聊应用
 
 把手机里的 AI 应用拉进同一个群，让 AI 娘们像群友一样聊天、发表情包、自己接话。
-当前版本：**v1.3.2（versionCode 11）**，网页内容版本：**2026.12.21.16**
+当前版本：**v1.3.3（versionCode 12）**，网页内容版本：**2026.12.21.17**
 
 ## 功能一览
 - **多群聊**：每个群独立的聊天记录、最近话题、成员、每日额度，互不串台
@@ -79,11 +79,13 @@ scripts/             开发/巡检脚本
 
 每次发布按顺序做完：
 1. `src/lib/release.ts`：`webVersion` 递增（`YYYY.MM.DD.N`，同一天只加最后一段，如 `2026.12.21.10`）；有安装包改动再升 `versionCode` / `versionName` / `url` / `notes`
-2. `public/update.json` 同步改到完全一致
-3. 清空 `.vercel/output` 后 `npm run build` → `npm run typecheck`
-4. 重新发布线上，并同步更新资料库压缩包、GitHub，以及本文件顶部版本号
-5. 用 `curl "https://<线上域名>/update.json?sharecode=…"` 确认线上已是新版本号才算发布完成
+2. **写更新公告**：在 `src/lib/release.ts` 的 `ANNOUNCEMENTS` 数组最前面加一条（version / date / title / items 要点），手机端会自动弹一次公告
+3. `public/update.json` 同步改到完全一致
+4. 清空 `.vercel/output` 后 `npm run build` → `npm run typecheck`
+5. 重新发布线上，并同步更新资料库压缩包、GitHub，以及本文件顶部版本号
+6. 用 `curl "https://<线上域名>/update.json?sharecode=…"` 确认线上已是新版本号才算发布完成
 
 补充：
 - 网页内容更新即使不换安装包，也需要更新 `webVersion`，这样手机端会提示“有新内容可以看啦”并引导刷新。
-- 新 APK 放到 `public/download/`，并更新 `android-shell/AndroidManifest.xml` 的版本号。
+- 新 APK 放到 `public/download/`，并更新 `android-shell/AndroidManifest.xml` 的版本号，同时按发 APK 流程重签。
+- **更新公告规则**：每次升版本（无论安装包还是网页内容）都必须在 `ANNOUNCEMENTS` 里加一条，客户端按 `版本号:webVersion` 记住已读，每个版本只自动弹一次；用户也能在「设置 → 更新 → 查看更新公告」随时回看。

@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, ImagePlus, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import { type ChangeEvent, useEffect, useState } from "react";
 import { APPS, type CustomApp } from "@/data/apps";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@/lib/group-store";
 import { ACCENTS, BGS } from "@/lib/theme";
 import { emptyMemory, levelOf, type MemoryKind } from "@/lib/memory";
+import { useCustomApis, EXAMPLE_API, MAX_APIS, type ApiMethod, type CustomApi } from "@/lib/custom-apis";
 import { compressImage, compressSquareImage } from "@/lib/image";
 import {
   apkDownloadUrl,
@@ -25,7 +26,7 @@ import {
   type UpdateInfo,
 } from "@/lib/app-update";
 
-export type SettingsTabId = "look" | "content" | "persona" | "memory" | "update";
+export type SettingsTabId = "look" | "content" | "persona" | "memory" | "api" | "update";
 type TabId = SettingsTabId;
 
 const TABS: [TabId, string][] = [
@@ -33,18 +34,23 @@ const TABS: [TabId, string][] = [
   ["content", "内容"],
   ["persona", "人设"],
   ["memory", "记忆"],
+  ["api", "接口"],
   ["update", "更新"],
 ];
+
+const METHODS: ApiMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 
 export function SettingsDialog({
   open,
   onOpenChange,
   initialTab,
+  onOpenAnnouncement,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTab?: TabId;
+  onOpenAnnouncement?: () => void;
 }) {
   const [tab, setTab] = useState<TabId>(initialTab ?? "look");
   useEffect(() => {
@@ -83,6 +89,15 @@ export function SettingsDialog({
   const [appVoice, setAppVoice] = useState("");
   const [appAvatar, setAppAvatar] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
+
+  // 外接接口配置
+  const apis = useCustomApis((state) => state.apis);
+  const addApi = useCustomApis((state) => state.addApi);
+  const updateApi = useCustomApis((state) => state.updateApi);
+  const removeApi = useCustomApis((state) => state.removeApi);
+  const toggleApi = useCustomApis((state) => state.toggleApi);
+  const [editingApiId, setEditingApiId] = useState<string | null>(null);
+  const [apiDraft, setApiDraft] = useState<Omit<CustomApi, "id">>({ ...EXAMPLE_API });
 
   const [versionMsg, setVersionMsg] = useState("");
   const [downloadUrl, setDownloadUrl] = useState("");
@@ -197,6 +212,46 @@ export function SettingsDialog({
     setAppVoice("");
     setAppAvatar("");
   }
+
+  function resetApiForm() {
+    setEditingApiId(null);
+    setApiDraft({ ...EXAMPLE_API });
+  }
+
+  function startEditApi(api: CustomApi) {
+    setEditingApiId(api.id);
+    setApiDraft({
+      name: api.name,
+      desc: api.desc,
+      method: api.method,
+      url: api.url,
+      headers: api.headers,
+      body: api.body,
+      resultPath: api.resultPath,
+      enabled: api.enabled,
+    });
+  }
+
+  function submitApi() {
+    const name = apiDraft.name.trim().replace(/^\/+/, "");
+    if (!name || !apiDraft.url.trim()) return;
+    const payload: Omit<CustomApi, "id"> = {
+      ...apiDraft,
+      name,
+      url: apiDraft.url.trim(),
+    };
+    if (editingApiId) {
+      updateApi(editingApiId, payload);
+    } else {
+      if (apis.length >= MAX_APIS) return;
+      addApi(payload);
+    }
+    resetApiForm();
+  }
+
+  const canSubmitApi = Boolean(apiDraft.name.trim() && apiDraft.url.trim()) &&
+    !apis.some((api) => api.name.toLowerCase() === apiDraft.name.trim().toLowerCase() && api.id !== editingApiId) &&
+    (Boolean(editingApiId) || apis.length < MAX_APIS);
 
   function startEdit(app: CustomApp) {
     setEditingId(app.id);
@@ -819,10 +874,167 @@ export function SettingsDialog({
               </div>
             )}
 
+            {tab === "api" && (
+              <div>
+                <section>
+                  <h3 className="text-xs text-muted">外接接口（{apis.length}/{MAX_APIS}）</h3>
+                  <p className="mt-1 text-[11px] text-pretty text-muted">
+                    接任意 HTTP 接口：在群里发「<span className="text-amber">/接口名 参数</span>」就能调用，返回内容会发到群里。支持在地址/请求头/请求体里用 {"{input}"} 占位符替换参数。请求由服务端转发，绕开跨域限制。
+                  </p>
+
+                  {apis.length > 0 && (
+                    <ul className="mt-2 space-y-1.5">
+                      {apis.map((api) => (
+                        <li
+                          key={api.id}
+                          className={`flex items-start gap-2 rounded-2xl border px-3 py-2 ${
+                            api.enabled ? "border-white/8 bg-white/6" : "border-white/6 bg-white/3 opacity-55"
+                          }`}
+                        >
+                          <span className="app-icon grid h-9 w-9 shrink-0 place-items-center rounded-xl text-sm">{"{}"}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-sm text-paper">/{api.name}</span>
+                              <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-muted">{api.method}</span>
+                            </span>
+                            <span className="block truncate text-xs text-muted">
+                              {api.desc || api.url}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={api.enabled ? `停用 ${api.name}` : `启用 ${api.name}`}
+                            onClick={() => toggleApi(api.id)}
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted"
+                            title={api.enabled ? "停用" : "启用"}
+                          >
+                            {api.enabled ? <Check className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`编辑 ${api.name}`}
+                            onClick={() => startEditApi(api)}
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted"
+                          >
+                            <Pencil className="size-4" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除 ${api.name}`}
+                            onClick={() => removeApi(api.id)}
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted"
+                          >
+                            <Trash2 className="size-4" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="mt-3 space-y-2 rounded-2xl border border-white/8 bg-white/5 p-3">
+                    <p className="text-xs text-muted">{editingApiId ? "编辑接口" : "新增接口"}</p>
+                    <div className="flex gap-2">
+                      <input
+                        value={apiDraft.name}
+                        maxLength={16}
+                        placeholder="触发名，如 翻译（群里用 /翻译）"
+                        aria-label="接口触发名"
+                        onChange={(event) => setApiDraft({ ...apiDraft, name: event.target.value })}
+                        className="h-11 min-w-0 flex-1 rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                      />
+                      <select
+                        value={apiDraft.method}
+                        aria-label="请求方式"
+                        onChange={(event) => setApiDraft({ ...apiDraft, method: event.target.value as ApiMethod })}
+                        className="h-11 w-24 shrink-0 rounded-2xl border border-white/8 bg-white/6 px-2 text-sm text-paper outline-none"
+                      >
+                        {METHODS.map((method) => (
+                          <option key={method} value={method} className="bg-ink">{method}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <input
+                      value={apiDraft.url}
+                      placeholder="接口地址，如 https://api.example.com/q?text={input}"
+                      aria-label="接口地址"
+                      onChange={(event) => setApiDraft({ ...apiDraft, url: event.target.value })}
+                      className="h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <input
+                      value={apiDraft.desc}
+                      maxLength={60}
+                      placeholder="说明（可选），如：把中文翻成英文"
+                      aria-label="接口说明"
+                      onChange={(event) => setApiDraft({ ...apiDraft, desc: event.target.value })}
+                      className="h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <textarea
+                      value={apiDraft.headers}
+                      placeholder="请求头（可选），一行一个：&#10;Authorization: Bearer xxx&#10;Content-Type: application/json"
+                      aria-label="请求头"
+                      rows={2}
+                      onChange={(event) => setApiDraft({ ...apiDraft, headers: event.target.value })}
+                      className="w-full rounded-2xl border border-white/8 bg-white/6 px-3 py-2 text-xs text-paper outline-none"
+                    />
+                    {apiDraft.method !== "GET" && (
+                      <textarea
+                        value={apiDraft.body}
+                        placeholder={'请求体模板（可选），如：{"q": "{input}"}'}
+                        aria-label="请求体模板"
+                        rows={2}
+                        onChange={(event) => setApiDraft({ ...apiDraft, body: event.target.value })}
+                        className="w-full rounded-2xl border border-white/8 bg-white/6 px-3 py-2 text-xs text-paper outline-none"
+                      />
+                    )}
+                    <input
+                      value={apiDraft.resultPath}
+                      maxLength={80}
+                      placeholder="取返回里的哪个字段（可选），如 data.answer"
+                      aria-label="返回字段路径"
+                      onChange={(event) => setApiDraft({ ...apiDraft, resultPath: event.target.value })}
+                      className="h-11 w-full rounded-2xl border border-white/8 bg-white/6 px-3 text-sm text-paper outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={submitApi}
+                        disabled={!canSubmitApi}
+                        className="btn-accent flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl text-sm disabled:opacity-40"
+                      >
+                        {editingApiId ? <Check className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}
+                        {editingApiId ? "保存修改" : "加上这个接口"}
+                      </button>
+                      {editingApiId ? (
+                        <button
+                          type="button"
+                          onClick={resetApiForm}
+                          className="h-11 shrink-0 rounded-2xl border border-white/12 px-3 text-sm text-muted"
+                        >
+                          取消
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-pretty text-muted">
+                      占位符：{"{input}"} 是参数全文，{"{arg1}"}{"{arg2}"} 是空格分开的第几个词。GET 会自动编码参数。
+                    </p>
+                  </div>
+                </section>
+              </div>
+            )}
+
             {tab === "update" && (
               <div>
                 <section>
-                  <h3 className="text-xs text-muted">版本更新</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs text-muted">版本更新</h3>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAnnouncement?.()}
+                      className="text-xs text-amber underline-offset-2 hover:underline"
+                    >
+                      查看更新公告
+                    </button>
+                  </div>
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/6 px-3 py-2">
                     <span className="min-w-0 flex-1 text-xs text-pretty text-muted">
                       当前版本：<span className="text-paper">{versionLabel}</span>
