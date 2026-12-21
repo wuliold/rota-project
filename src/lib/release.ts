@@ -6,9 +6,9 @@ export const RELEASE = {
   versionCode: 13,
   versionName: "1.3.4",
   /** 网页内容版本：哪怕安装包没变，只要网页更新了就换这个值，客户端能提醒刷新 */
-  webVersion: "2026.12.21.21",
+  webVersion: "2026.12.21.22",
   url: "/download/rota-1.3.4.apk",
-  notes: "顶栏去掉「8 个 App」小字 · 「更多」菜单改成实底不再透出底下气泡 · 8 位 AI 娘的人物设定补全",
+  notes: "群友会真思考了：读懂你在问什么再回，不再复读原话 · 接入云端大模型优先，限流自动兜底 · 同一句不再车轱辘重复",
 } as const;
 
 export type ReleaseInfo = typeof RELEASE;
@@ -22,6 +22,17 @@ export type Announcement = {
 };
 
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    version: "1.3.8",
+    date: "2026-12-21",
+    title: "群友学会动脑子了",
+    items: [
+      "先读懂你在问什么再回：为什么、怎么办、该不该、在吐槽，分别给看法和理由，不再把你的原话复读一遍就完事",
+      "接入云端大模型优先：能真正接住话、有观点有来有回；被限流或没网时自动退回本地思考引擎，不会卡住",
+      "治好了车轱辘话：同一句话、同一个模板、同一个话题短时间内不会反复出现，聊天不再原地打转",
+      "自动接话和自由聊会自己换话题，不会每次都「周报」来「周报」去",
+    ],
+  },
   {
     version: "1.3.7",
     date: "2026-12-21",

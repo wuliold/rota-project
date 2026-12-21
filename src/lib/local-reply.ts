@@ -1,4 +1,5 @@
 import { APPS, type AppId, type BuiltinAppId } from "@/data/apps";
+import { analyze, composeThought, pickFresh, pickVaried } from "@/lib/thinking";
 import { recallTopic } from "@/lib/topics";
 
 export type LocalReplyInput = {
@@ -472,38 +473,50 @@ function composeLine(
   used: Set<string>,
   rng: () => number,
   meta: Map<string, MemberMeta>,
+  userText = "",
 ): string {
   const persona = meta.get(id)?.persona ?? PERSONAS.deepseek;
-  const fresh = (list: string[]) => list.filter((line) => !used.has(fill(line, vars)));
+  const history = [...used];
 
   // 第二个开口的人：一半概率只甩一句短接话（「笑死」「+1」「说下去」），别每句都写成小作文
   if (plan.referenced && topic !== "intro" && persona.chime.length && rng() < 0.5) {
-    const chime = pickOne(persona.chime, rng);
+    const chime = pickVaried(persona.chime, history, rng, 0.6) ?? pickOne(persona.chime, rng);
     if (chime) {
       used.add(chime);
       return shorten(chime, 60);
     }
   }
 
+  // 用户刚说话时，第一个开口的人要先「想」一下再回：读懂问的是为什么/怎么办/该不该，
+  // 给出一句有内容的回应，而不是把用户原话套进「嗯……「xxx」，我认真想了一下」这种复读模板。
+  // 吃饭/周末/工作这类有专属话题的，还是按话题回更自然；真在问问题时才走「思考」层。
+  if (!plan.referenced && topic !== "intro" && userText) {
+    const kind = analyze(userText).kind;
+    const thinking = topic === "chat" ? kind !== "greet" : kind !== "statement" && kind !== "greet";
+    if (thinking) {
+      const thought = composeThought({
+        personaId: id,
+        text: userText,
+        history: [],
+        avoid: history,
+        rng,
+      });
+      if (thought) {
+        const line = shorten(thought, 120);
+        used.add(line);
+        return line;
+      }
+    }
+  }
+
   let template: string | undefined;
   if (plan.referenced && topic !== "intro" && persona.follow.length) {
-    template = pickOne(fresh(persona.follow), rng) ?? pickOne(persona.follow, rng);
+    const rendered = persona.follow.map((line) => fill(line, vars));
+    template = pickVaried(rendered, history, rng, 0.5);
   }
-  // 用户刚说话时，第一个开口的人要接住用户原话（复述关键词），别自说自话：
-  // 闲聊/打招呼类必须复述；情绪/吃饭等有专属话题的，一半复述一半按话题回（两种都算接话）
-  if (
-    !template &&
-    !plan.referenced &&
-    topic !== "intro" &&
-    persona.echo.length &&
-    vars.user &&
-    (topic === "chat" || topic === "greet" || rng() < 0.5)
-  ) {
-    template = pickOne(fresh(persona.echo), rng) ?? pickOne(persona.echo, rng);
-  }
-  const pool = persona.lines[topic];
+  const pool = persona.lines[topic].map((line) => fill(line, vars));
   if (!template) {
-    template = pickOne(fresh(pool), rng) ?? pickOne(pool, rng);
+    template = pickVaried(pool, history, rng, 0.5) ?? pickOne(pool, rng);
   }
   let line = template ? fill(template, vars) : "";
   if (!line) return "";
@@ -534,8 +547,8 @@ function composeRecallLine(
   persona: Persona,
 ): string {
   const rendered = persona.recall.map((template) => fill(template, vars));
-  const fresh = rendered.filter((line) => !used.has(line));
-  let line = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+  const avoid = [...used];
+  let line = pickVaried(rendered, avoid, rng, 0.5) ?? pickOne(rendered, rng) ?? "";
   if (!line) return "";
   if (isMentioned && rng() < 0.55) line = withCallPrefix(line, persona, rng);
   used.add(line);
@@ -545,8 +558,13 @@ function composeRecallLine(
 function composeAutoLine(kw: string, used: Set<string>, rng: () => number, persona: Persona): string {
   const source = kw ? persona.auto : persona.idle;
   const rendered = source.map((template) => fill(template, { kw }));
-  const fresh = rendered.filter((line) => !used.has(line));
-  const line = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+  const avoid = [...used];
+  let line = pickVaried(rendered, avoid, rng, 0.5);
+  if (!line && kw) {
+    // 这个角色的 auto 模板都跟最近说过的太像了：换成 idle 或别的说法，别再复读
+    const idle = persona.idle.map((template) => fill(template, { kw }));
+    line = pickVaried(idle, avoid, rng, 0.5);
+  }
   if (!line) return "";
   used.add(line);
   return shorten(line, 120);
@@ -585,6 +603,55 @@ function historyHasSticker(history: { who: string; text: string }[]): boolean {
   return Boolean(last && last.text.includes("[表情包]"));
 }
 
+/** 服务端短期记忆：同一个群最近几分钟说过的话，避免每次请求都从同一批模板里抽重样 */
+const RECENT_BY_GROUP = new Map<string, string[]>();
+const RECENT_CAP = 24;
+
+function recentKey(input: LocalReplyInput): string {
+  return `${input.groupName}|${input.memberIds.join(",")}`;
+}
+
+function recentLines(input: LocalReplyInput): string[] {
+  const key = recentKey(input);
+  const list = RECENT_BY_GROUP.get(key) ?? [];
+  if (list.length > RECENT_CAP) list.splice(0, list.length - RECENT_CAP);
+  return list;
+}
+
+/** 最近几轮聊过的话题：自己开新话题时避开，别翻来覆去只聊同一个 */
+const RECENT_TOPIC_BY_GROUP = new Map<string, string[]>();
+
+function recentTopics(input: LocalReplyInput): string[] {
+  return RECENT_TOPIC_BY_GROUP.get(recentKey(input)) ?? [];
+}
+
+function rememberTopic(input: LocalReplyInput, kw: string): void {
+  const key = recentKey(input);
+  const list = RECENT_TOPIC_BY_GROUP.get(key) ?? [];
+  list.push(kw);
+  if (list.length > 5) list.shift();
+  RECENT_TOPIC_BY_GROUP.set(key, list);
+  if (RECENT_TOPIC_BY_GROUP.size > 40) {
+    const first = RECENT_TOPIC_BY_GROUP.keys().next().value;
+    if (first !== undefined) RECENT_TOPIC_BY_GROUP.delete(first);
+  }
+}
+
+function rememberLines(input: LocalReplyInput, lines: string[]): void {
+  const key = recentKey(input);
+  const list = RECENT_BY_GROUP.get(key) ?? [];
+  for (const line of lines) {
+    const clean = line.trim();
+    if (clean) list.push(clean);
+  }
+  if (list.length > RECENT_CAP) list.splice(0, list.length - RECENT_CAP);
+  RECENT_BY_GROUP.set(key, list);
+  if (RECENT_BY_GROUP.size > 40) {
+    const first = RECENT_BY_GROUP.keys().next().value;
+    if (first !== undefined) RECENT_BY_GROUP.delete(first);
+  }
+}
+
 const NEW_TOPIC_SEEDS: { topic: Topic; kw: string }[] = [
   { topic: "food", kw: "夜宵" },
   { topic: "food", kw: "火锅" },
@@ -619,6 +686,7 @@ function freeGroupReply(input: LocalReplyInput, rng: () => number): LocalReplyRe
   const persona = meta.get(speaker)?.persona ?? PERSONAS.deepseek;
   const used = new Set<string>();
   for (const item of history.slice(-12)) used.add(item.text);
+  for (const item of recentLines(input)) used.add(item);
 
   const seededTopics = (input.topics ?? []).filter(Boolean);
   const lastText = last?.text ?? "";
@@ -639,52 +707,67 @@ function freeGroupReply(input: LocalReplyInput, rng: () => number): LocalReplyRe
   const roll = rng();
   let text = "";
   const lastIsUser = last?.who === "user";
+  const recent = [...used];
   const userVars = { user: shorten(lastText, 16), prev: lastIsUser ? "你" : nickOf(last?.who ?? "", meta, "前面那位"), kw: shorten(lastText, 12) || seededTopics[0] || "刚才那事" };
 
   if (lastIsUser && lastText) {
-    // 用户刚说完：优先接用户的话，别自顾自聊
-    const useEcho = persona.echo.length > 0 && rng() < 0.6;
-    const pool = useEcho ? persona.echo : persona.lines[detectTopic(lastText)];
-    const rendered = pool.map((template) => fill(template, userVars));
-    const fresh = rendered.filter((line) => !used.has(line));
-    text = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+    // 用户刚说完：先真的想一下再回（读懂问题、给出内容），而不是复读原话
+    text =
+      composeThought({
+        personaId: speaker,
+        text: lastText,
+        history,
+        avoid: recent,
+        rng,
+      }) ?? "";
+    if (!text) {
+      const pool = persona.echo.length ? persona.echo : persona.lines[detectTopic(lastText)];
+      const rendered = pool.map((template) => fill(template, userVars));
+      text = pickVaried(rendered, recent, rng, 0.5) ?? pickOne(rendered, rng) ?? "";
+    }
   } else if (lastText && roll < 0.46 && persona.follow.length) {
     // 接上一位的话
     const prevName = nickOf(last?.who ?? "", meta, "前面那位");
     const rendered = persona.follow.map((template) =>
       fill(template, { prev: prevName, user: shorten(lastText, 14) }),
     );
-    const fresh = rendered.filter((line) => !used.has(line));
-    text = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+    text = pickVaried(rendered, recent, rng, 0.5) ?? pickOne(rendered, rng) ?? "";
   } else if (roll < 0.9 || (!seededTopics.length && !lastText)) {
     // 聊最近话题，或自己开一个新话题
     let topic: Topic;
     let kw: string;
     if (seededTopics.length && rng() < 0.5) {
-      kw = pickOne(seededTopics.slice(0, 6), rng) ?? seededTopics[0]!;
+      const avoidTopics = recentTopics(input);
+      const freshTopics = seededTopics.filter((word) => !avoidTopics.includes(word));
+      const sourceTopics = freshTopics.length ? freshTopics : seededTopics;
+      kw = pickOne(sourceTopics.slice(0, 6), rng) ?? sourceTopics[0]!;
       topic = detectTopic(kw);
       if (topic === "chat") {
         const hit = NEW_TOPIC_SEEDS.find((seed) => seed.kw === kw);
         topic = hit ? hit.topic : "chat";
       }
     } else {
-      const seed = pickOne(NEW_TOPIC_SEEDS, rng)!;
+      // 自己开新话题：避开最近几轮已经聊过的，别总是「周报」「好累」来回转
+      const avoidTopics = recentTopics(input);
+      const seedPool = NEW_TOPIC_SEEDS.filter((item) => !avoidTopics.includes(item.kw));
+      const seed = pickOne(seedPool.length ? seedPool : NEW_TOPIC_SEEDS, rng)!;
       topic = seed.topic;
       kw = seed.kw;
     }
+    rememberTopic(input, kw);
     const rendered = persona.lines[topic].map((template) => fill(template, { kw }));
-    const fresh = rendered.filter((line) => !used.has(line));
-    text = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+    text = pickVaried(rendered, recent, rng, 0.5) ?? pickOne(rendered, rng) ?? "";
   } else {
     // 自由冒泡
     const source = seededTopics.length ? persona.auto : persona.idle;
     const rendered = source.map((template) => fill(template, { kw: seededTopics[0] ?? "刚才那事" }));
-    const fresh = rendered.filter((line) => !used.has(line));
-    text = pickOne(fresh, rng) ?? pickOne(rendered, rng) ?? "";
+    text = pickVaried(rendered, recent, rng, 0.5) ?? pickOne(rendered, rng) ?? "";
   }
 
   if (!text) text = "人呢？都潜水啦？那我先开个头：最近有啥新鲜事。";
-  return { ok: true, lines: [{ who: speaker, text: shorten(text, 120) }] };
+  const finalLine = shorten(text, 120);
+  rememberLines(input, [finalLine]);
+  return { ok: true, lines: [{ who: speaker, text: finalLine }] };
 }
 
 /**
@@ -716,6 +799,7 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
 
   const used = new Set<string>();
   for (const item of input.history.slice(-10)) used.add(item.text);
+  for (const item of recentLines(input)) used.add(item);
 
   const kw = recalled ?? latest ?? "";
   const vars = { prev: prevName, user: shorten(input.text, 16), kw: kw || "刚才那事" };
@@ -751,7 +835,18 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
     const memTemplates = MEMORY_LINES[speaker.id as BuiltinAppId] ?? MEMORY_LINES.deepseek;
     let text = "";
     if (isAuto) {
-      text = composeAutoLine(kw, used, rng, persona);
+      // 自动接话：如果这个话题最近已经念叨过，就换一个没聊过的，别每次都「周报」来「周报」去
+      let autoKw = kw;
+      const usedTopics = recentTopics(input);
+      if (!autoKw || usedTopics.includes(autoKw)) {
+        const options = [
+          ...NEW_TOPIC_SEEDS.map((seed) => seed.kw),
+          ...topics.filter((word) => !usedTopics.includes(word)),
+        ].filter((word) => !usedTopics.includes(word));
+        autoKw = options.length ? (pickOne(options, rng) ?? "") : "";
+      }
+      if (autoKw) rememberTopic(input, autoKw);
+      text = composeAutoLine(autoKw, used, rng, persona);
     } else if (recalled && index === 0) {
       text = composeRecallLine(isMentioned, vars, used, rng, persona);
     } else if (!isAuto && memList.length && index === 0 && rng() < 0.34) {
@@ -763,7 +858,7 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
       }
     }
     if (!text) {
-      text = composeLine(speaker.id, speaker, topic, isMentioned, vars, used, rng, meta);
+      text = composeLine(speaker.id, speaker, topic, isMentioned, vars, used, rng, meta, input.text);
     }
     // 记住用户想被怎么称呼之后，偶尔会直接喊出来
     if (text && index === 0 && !isAuto && input.nickname && rng() < 0.25) {
@@ -778,8 +873,7 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
   // 用户认真问了话，结果只回了个表情包 → 太敷衍，改成文字接住
   if (!isAuto && lines.length && lines.every((line) => Boolean(line.sticker))) {
     const first = lines[0]!;
-    const persona = meta.get(first.who)?.persona ?? PERSONAS.deepseek;
-    const text = composeLine(first.who, { id: first.who, referenced: false }, topic, false, vars, used, rng, meta);
+    const text = composeLine(first.who, { id: first.who, referenced: false }, topic, false, vars, used, rng, meta, input.text);
     if (text) lines[0] = { who: first.who, text };
   }
 
@@ -789,5 +883,9 @@ export function localReplyToGroup(input: LocalReplyInput): LocalReplyResult {
       lines.push({ who: first, text: "在呢，你再说一句我听听。" });
     }
   }
+  rememberLines(
+    input,
+    lines.filter((line) => !line.sticker).map((line) => line.text),
+  );
   return { ok: true, lines };
 }
